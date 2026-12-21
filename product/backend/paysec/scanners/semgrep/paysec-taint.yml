@@ -1,0 +1,359 @@
+# PaySec Review data-flow rules for Semgrep (taint mode). Written for PaySec; (c) SP Sankar.
+# They follow user input from where it enters (HTTP request) to where it is dangerous (database, shell, ...).
+# metadata.paysec_* fields drive PaySec's severity, area and plain-English explanations.
+rules:
+  # ------------------------------------------------------------------ Python
+  - id: paysec.py.sqli
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: Request data flows into a SQL query built as a string.
+    metadata: &sqli
+      paysec_severity: critical
+      paysec_title: SQL injection (request data reaches a query)
+      cwe: CWE-89
+      fix: Use parameterised queries (cursor.execute(sql, params)) or the ORM's bound parameters. Never build SQL with f-strings, + or %.
+      meaning: Input from the request reaches a database query without being separated from the SQL.
+      impact: An attacker could read, change or delete payment and customer records.
+    pattern-sources: &pysources
+      - pattern: flask.request.$X
+      - pattern: flask.request.$X.get(...)
+      - pattern: flask.request.$X[...]
+      - pattern: request.$X.get(...)
+      - pattern: request.$X[...]
+      - patterns:
+          - pattern-inside: |
+              @$APP.route(...)
+              def $F(..., $P, ...):
+                ...
+          - pattern: $P
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $C.execute($Q, ...)
+              - pattern: $C.executemany($Q, ...)
+              - pattern: $C.raw($Q, ...)
+              - pattern: sqlalchemy.text($Q)
+          - focus-metavariable: $Q
+    pattern-sanitizers: &pysan
+      - pattern: int(...)
+      - pattern: float(...)
+      - pattern: uuid.UUID(...)
+
+  - id: paysec.py.command-injection
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: Request data flows into a shell command.
+    metadata: &cmdi
+      paysec_severity: critical
+      paysec_title: OS command injection (request data reaches a shell)
+      cwe: CWE-78
+      fix: Call subprocess.run([...], shell=False) with an argument list, and allow-list the values you accept.
+      meaning: Input from the request becomes part of a command the server runs.
+      impact: An attacker could run any command on the payment server.
+    pattern-sources: *pysources
+    pattern-sinks:
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+      - patterns:
+          - pattern-either:
+              - pattern: subprocess.$F($CMD, ..., shell=True, ...)
+          - focus-metavariable: $CMD
+    pattern-sanitizers:
+      - pattern: shlex.quote(...)
+
+  - id: paysec.py.deserialisation
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: Request data is deserialised with an unsafe loader.
+    metadata: &deser
+      paysec_severity: critical
+      paysec_title: Unsafe deserialisation of request data
+      cwe: CWE-502
+      fix: Accept JSON and validate it against a schema. Never unpickle data from a request, file upload or message queue.
+      meaning: Bytes sent by a caller are turned back into live objects.
+      impact: Crafted input can run code on the server.
+    pattern-sources: *pysources
+    pattern-sinks:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: marshal.loads(...)
+      - pattern: yaml.load(...)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: dill.loads(...)
+
+  - id: paysec.py.code-injection
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: Request data is evaluated as code.
+    metadata: &codei
+      paysec_severity: critical
+      paysec_title: Code injection (request data is run as code)
+      cwe: CWE-95
+      fix: Never evaluate strings as code. Parse data with json and look behaviour up in a fixed map.
+      meaning: Text sent by a caller is executed as program code.
+      impact: Remote code execution on the server.
+    pattern-sources: *pysources
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: paysec.py.ssrf
+    mode: taint
+    languages: [python]
+    severity: WARNING
+    message: Request data controls the address of an outbound HTTP call.
+    metadata: &ssrf
+      paysec_severity: high
+      paysec_title: Server-side request forgery (caller controls an outbound URL)
+      cwe: CWE-918
+      fix: Only call URLs from a fixed allow-list of partner hosts; never take the host from the request.
+      meaning: A caller can make the server send requests to an address of their choosing.
+      impact: Access to internal systems or cloud metadata (credentials) from inside the network.
+    pattern-sources: *pysources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: requests.$M($URL, ...)
+              - pattern: httpx.$M($URL, ...)
+              - pattern: urllib.request.urlopen($URL, ...)
+          - focus-metavariable: $URL
+
+  - id: paysec.py.path-traversal
+    mode: taint
+    languages: [python]
+    severity: WARNING
+    message: Request data is used as a file path.
+    metadata: &path
+      paysec_severity: high
+      paysec_title: Path traversal (caller controls a file path)
+      cwe: CWE-22
+      fix: Map an ID to a file name on the server, or resolve the path and check it stays inside the allowed folder.
+      meaning: A caller can choose which file the server reads or writes.
+      impact: Statements, keys or configuration files could be read or overwritten.
+    pattern-sources: *pysources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: open($P, ...)
+              - pattern: flask.send_file($P, ...)
+              - pattern: os.remove($P)
+          - focus-metavariable: $P
+    pattern-sanitizers:
+      - pattern: os.path.basename(...)
+      - pattern: werkzeug.utils.secure_filename(...)
+
+  # ------------------------------------------------------------------ JavaScript / TypeScript (Node, Express)
+  - id: paysec.js.sqli
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Request data flows into a SQL query built as a string.
+    metadata: *sqli
+    pattern-sources: &jssources
+      - pattern: $REQ.params
+      - pattern: $REQ.query
+      - pattern: $REQ.body
+      - pattern: $REQ.headers
+      - pattern: $REQ.cookies
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.query($Q, ...)
+              - pattern: $DB.execute($Q, ...)
+              - pattern: $DB.raw($Q, ...)
+              - pattern: $DB.$queryRawUnsafe($Q, ...)
+          - focus-metavariable: $Q
+    pattern-sanitizers: &jssan
+      - pattern: parseInt(...)
+      - pattern: Number(...)
+
+  - id: paysec.js.command-injection
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Request data flows into a shell command.
+    metadata: *cmdi
+    pattern-sources: *jssources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: exec($CMD, ...)
+              - pattern: execSync($CMD, ...)
+              - pattern: $CP.exec($CMD, ...)
+              - pattern: $CP.execSync($CMD, ...)
+          - focus-metavariable: $CMD
+
+  - id: paysec.js.code-injection
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Request data is evaluated as code.
+    metadata: *codei
+    pattern-sources: &jsbody
+      - pattern: $REQ.params
+      - pattern: $REQ.query
+      - pattern: $REQ.body
+      - patterns:
+          - pattern-inside: function $F(..., $BODY, ...) { ... }
+          - metavariable-regex: {metavariable: $BODY, regex: "^(body|payload|raw|input|data)$"}
+          - pattern: $BODY
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: vm.runInNewContext(...)
+
+  - id: paysec.js.ssrf
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Request data controls the address of an outbound HTTP call.
+    metadata: *ssrf
+    pattern-sources: *jssources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: axios.$M($URL, ...)
+              - pattern: axios($URL, ...)
+              - pattern: fetch($URL, ...)
+              - pattern: got($URL, ...)
+          - focus-metavariable: $URL
+
+  - id: paysec.js.path-traversal
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Request data is used as a file path.
+    metadata: *path
+    pattern-sources: *jssources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fs.$M($P, ...)
+              - pattern: $RES.sendFile($P, ...)
+              - pattern: $RES.download($P, ...)
+          - focus-metavariable: $P
+    pattern-sanitizers:
+      - pattern: path.basename(...)
+
+  - id: paysec.js.open-redirect
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Request data controls a redirect target.
+    metadata:
+      paysec_severity: medium
+      paysec_title: Open redirect (caller controls where users are sent)
+      cwe: CWE-601
+      fix: Redirect only to relative paths or to an allow-list of your own domains.
+      meaning: A link to your site can forward users anywhere.
+      impact: Convincing phishing links for payment approval or login pages.
+    pattern-sources: *jssources
+    pattern-sinks:
+      - pattern: $RES.redirect(...)
+
+  # ------------------------------------------------------------------ Java (Servlet, Spring)
+  - id: paysec.java.sqli
+    mode: taint
+    languages: [java]
+    severity: ERROR
+    message: Request data flows into a SQL query built as a string.
+    metadata: *sqli
+    pattern-sources: &javasources
+      - pattern: (javax.servlet.http.HttpServletRequest $R).getParameter(...)
+      - pattern: (jakarta.servlet.http.HttpServletRequest $R).getParameter(...)
+      - pattern: (HttpServletRequest $R).getParameter(...)
+      - pattern: (HttpServletRequest $R).getHeader(...)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: $RET $M(..., @RequestParam $T $P, ...) { ... }
+              - pattern-inside: $RET $M(..., @PathVariable $T $P, ...) { ... }
+              - pattern-inside: $RET $M(..., @RequestBody $T $P, ...) { ... }
+              - pattern-inside: $RET $M(..., @RequestParam(...) $T $P, ...) { ... }
+              - pattern-inside: $RET $M(..., @PathVariable(...) $T $P, ...) { ... }
+          - pattern: $P
+      - patterns:
+          - pattern-inside: |
+              $RET find(java.sql.Connection $CN, String $P) { ... }
+          - pattern: $P
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: (java.sql.Statement $S).executeQuery($Q)
+              - pattern: (java.sql.Statement $S).executeUpdate($Q)
+              - pattern: (java.sql.Statement $S).execute($Q)
+              - pattern: $X.createStatement().executeQuery($Q)
+              - pattern: $X.createStatement().executeUpdate($Q)
+              - pattern: (javax.persistence.EntityManager $E).createQuery($Q, ...)
+              - pattern: (JdbcTemplate $J).$M($Q, ...)
+          - focus-metavariable: $Q
+
+  - id: paysec.java.command-injection
+    mode: taint
+    languages: [java]
+    severity: ERROR
+    message: Request data flows into an operating-system command.
+    metadata: *cmdi
+    pattern-sources: *javasources
+    pattern-sinks:
+      - pattern: Runtime.getRuntime().exec(...)
+      - pattern: new ProcessBuilder(...)
+
+  - id: paysec.java.deserialisation
+    languages: [java]
+    severity: ERROR
+    message: Java native deserialisation of an input stream.
+    metadata: *deser
+    patterns:
+      - pattern-either:
+          - pattern: new java.io.ObjectInputStream($IN).readObject()
+          - pattern: (java.io.ObjectInputStream $O).readObject()
+          - pattern: new ObjectInputStream($IN).readObject()
+
+  # ------------------------------------------------------------------ Payments-specific (any language)
+  - id: paysec.py.amount-from-client
+    mode: taint
+    languages: [python]
+    severity: WARNING
+    message: The payment amount comes straight from the request and is passed to a charge, refund or transfer.
+    metadata: &amount
+      paysec_severity: high
+      paysec_title: Payment amount trusted from the client
+      cwe: CWE-602
+      fix: Look the amount up on the server (order, invoice or quote) and only accept an ID from the client. Validate currency and limits server-side.
+      meaning: The caller decides how much money moves.
+      impact: Under-payment, inflated refunds or transfers above approved limits.
+    pattern-sources: *pysources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $X.charge(..., $A, ...)
+              - pattern: $X.refund(..., $A, ...)
+              - pattern: $X.transfer(..., $A, ...)
+              - pattern: $X.payout(..., $A, ...)
+              - pattern: charge(..., $A, ...)
+              - pattern: refund(..., $A, ...)
+          - focus-metavariable: $A
+
+  - id: paysec.js.amount-from-client
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: The payment amount comes straight from the request and is passed to a charge, refund or transfer.
+    metadata: *amount
+    pattern-sources:
+      - pattern: $REQ.body.amount
+      - pattern: $REQ.query.amount
+      - pattern: $REQ.body.$F.amount
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $X.charge(...)
+              - pattern: $X.refund(...)
+              - pattern: $X.transfer(...)
+              - pattern: $X.payout(...)
+              - pattern: "$X.create({..., amount: $A, ...})"
+              - pattern: "$X.$M(..., {..., amount: $A, ...}, ...)"

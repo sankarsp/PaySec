@@ -1,6 +1,6 @@
 # PaySec Review
 
-PaySec Review is a payments security review platform by SP Sankar. This repository holds the live website demo and sample reports published at https://paymentconsultant.top/pen-test/.
+PaySec Review is a payments security review platform by SP Sankar. This repository holds the live website demo and sample reports published at https://paymentconsultant.top/pen-test/, and the real product in `product/` (see `product/README.md`).
 
 ## What's here
 

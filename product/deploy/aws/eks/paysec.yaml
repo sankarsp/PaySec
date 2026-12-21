@@ -1,0 +1,119 @@
+# PaySec Review on Amazon EKS.
+# Before applying:
+#   1. Push the image to ECR:  docker build -t <account>.dkr.ecr.<region>.amazonaws.com/paysec-review:1.0.0 . && docker push ...
+#   2. Replace <ECR_IMAGE> below. Install the EFS CSI driver and create the "efs-sc" StorageClass on your EFS file system.
+#      Install the AWS Load Balancer Controller. Network policies must be enforced (VPC CNI network policy or Calico).
+#   3. Create the secret (managed PostgreSQL URL, admin password, optional SSO/connectors):
+#      kubectl -n paysec create secret generic paysec-env --from-env-file=.env
+#      (.env must include DATABASE_URL=postgresql+psycopg://user:pass@host:5432/paysec?sslmode=require)
+#   4. kubectl apply -f paysec.yaml
+apiVersion: v1
+kind: Namespace
+metadata: {name: paysec}
+---
+# Shared data: uploads, cloned repos, scan jobs. The app writes; the sandbox reads code and writes results.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: paysec-data, namespace: paysec}
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: efs-sc
+  resources: {requests: {storage: 100Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: paysec-app, namespace: paysec, labels: {app: paysec, tier: app}}
+spec:
+  replicas: 1   # scans run in background threads of this pod; keep at 1 for this version
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: paysec, tier: app}}
+  template:
+    metadata: {labels: {app: paysec, tier: app}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: app
+          image: <ECR_IMAGE>
+          args: ["paysec", "serve"]
+          envFrom: [{secretRef: {name: paysec-env}}]
+          env:
+            - {name: PAYSEC_DATA, value: /data}
+            - {name: PAYSEC_SANDBOX_DIR, value: /data/sandbox}
+            - {name: PAYSEC_SCAN_ROOTS, value: /data/uploads,/data/samplepay}
+            - {name: PAYSEC_SECURE_COOKIE, value: "1"}
+          ports: [{containerPort: 8080, name: http}]
+          readinessProbe: {httpGet: {path: /api/health, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /api/health, port: http}, periodSeconds: 30}
+          resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {cpu: "2", memory: 4Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data}, {name: tmp, mountPath: /tmp}]
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: paysec-data}}
+        - {name: tmp, emptyDir: {}}
+---
+# Sealed scan sandbox: separate pod, no network (see NetworkPolicy below), no service account token.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: paysec-scanner, namespace: paysec, labels: {app: paysec, tier: scanner}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: paysec, tier: scanner}}
+  template:
+    metadata: {labels: {app: paysec, tier: scanner}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: scanner
+          image: <ECR_IMAGE>
+          args: ["paysec", "worker", "--dir", "/data/sandbox"]
+          env: [{name: PAYSEC_DATA, value: /data}, {name: TMPDIR, value: /work}]
+          resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {cpu: "2", memory: 4Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data, readOnly: true}, {name: sandbox, mountPath: /data/sandbox, subPath: sandbox}, {name: tmp, mountPath: /tmp}, {name: work, mountPath: /work}]
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: paysec-data}}
+        - {name: sandbox, persistentVolumeClaim: {claimName: paysec-data}}
+        - {name: tmp, emptyDir: {}}
+        - {name: work, emptyDir: {sizeLimit: 4Gi}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: scanner-no-network, namespace: paysec}
+spec:
+  podSelector: {matchLabels: {tier: scanner}}
+  policyTypes: [Ingress, Egress]   # no rules = deny all in and out
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: app-ingress, namespace: paysec}
+spec:
+  podSelector: {matchLabels: {tier: app}}
+  policyTypes: [Ingress]
+  ingress: [{ports: [{port: 8080}]}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: paysec, namespace: paysec}
+spec:
+  selector: {app: paysec, tier: app}
+  ports: [{port: 80, targetPort: http, name: http}]
+---
+# Internal ALB with an ACM certificate (AWS Load Balancer Controller).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: paysec
+  namespace: paysec
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/certificate-arn: <ACM_CERT_ARN>
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+    alb.ingress.kubernetes.io/healthcheck-path: /api/health
+spec:
+  ingressClassName: alb
+  rules:
+    - host: paysec.bank.internal
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: paysec, port: {number: 80}}}}]}

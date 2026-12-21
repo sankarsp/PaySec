@@ -1,0 +1,38 @@
+#!/bin/bash
+# PaySec Review host bootstrap (Amazon Linux 2023). Package version: ${etag}
+set -euo pipefail
+exec > >(tee -a /var/log/paysec-bootstrap.log) 2>&1
+
+dnf install -y docker git unzip jq
+systemctl enable --now docker
+mkdir -p /usr/local/lib/docker/cli-plugins
+curl -fsSL "https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64" -o /usr/local/lib/docker/cli-plugins/docker-compose
+chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+install -d -m 750 /opt/paysec /srv/code-to-scan
+aws s3 cp "s3://${bucket}/${key}" /opt/paysec/package.zip --region "${region}"
+cd /opt/paysec && unzip -oq package.zip && rm package.zip
+cd /opt/paysec/product
+
+# Settings come from Secrets Manager; they never sit in user data or Terraform outputs.
+aws secretsmanager get-secret-value --secret-id "${secret_arn}" --region "${region}" --query SecretString --output text \
+  | jq -r 'to_entries[] | "\(.key)=\(.value)"' > .env
+chmod 600 .env
+
+docker compose up -d --build
+
+cat >/etc/systemd/system/paysec.service <<'UNIT'
+[Unit]
+Description=PaySec Review
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/paysec/product
+ExecStart=/usr/bin/docker compose up -d
+ExecStop=/usr/bin/docker compose down
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl enable paysec.service

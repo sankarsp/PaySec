@@ -1,0 +1,25 @@
+# PaySec Review pull-request check.
+# Copy to .github/workflows/paysec.yml in the repository you want to protect.
+# Uses the plain pull_request trigger (never pull_request_target) and read-only permissions.
+name: PaySec Review
+on:
+  pull_request:
+permissions:
+  contents: read
+  security-events: write   # to upload SARIF to GitHub code scanning
+jobs:
+  paysec:
+    runs-on: ubuntu-latest   # or your self-hosted runner, so code never leaves your network
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install PaySec Review
+        # Point this at your internal package mirror or a copy of the trial package.
+        run: pip install ./paysec-review-1.0.0.tar.gz
+      - name: Scan
+        run: paysec pr-check . --fail-on high --sarif paysec.sarif
+      - name: Upload results
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with: {sarif_file: paysec.sarif}
