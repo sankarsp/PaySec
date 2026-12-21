@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { api, ROLE_LABEL } from "./api.js";
 import { Dashboard, Applications, NewScan, Findings, Queue, Reports, Settings, Audit } from "./pages.jsx";
+import Tour from "./Tour.jsx";
 
 const Shield = () => (
   <svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#2c4166" /><path d="M16 6l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V9z" fill="#c9a227" /><path d="M12.5 16l2.5 2.5 4.5-5" stroke="#1b2a41" strokeWidth="2.2" fill="none" strokeLinecap="round" /></svg>
@@ -11,7 +12,7 @@ const NAV = [
   ["apps", "Applications"], ["reports", "Reports"], ["audit", "Audit log"], ["settings", "Settings"],
 ];
 
-function Login({ onIn }) {
+function Login({ onIn, onTour }) {
   const [cfg, setCfg] = useState(null);
   const [u, setU] = useState("");
   const [p, setP] = useState("");
@@ -34,6 +35,7 @@ function Login({ onIn }) {
         <button className="btn" style={{ marginTop: 14, width: "100%", justifyContent: "center" }}>Sign in</button>
       </form>
       {cfg?.demo && (<>
+        <button className="btn gold" style={{ width: "100%", justifyContent: "center", marginTop: 18 }} onClick={async () => { onIn(await api("/auth/demo-switch", { method: "POST", body: { username: "priya" } })); onTour(); }}>▶ Watch the guided tour</button>
         <p className="muted small" style={{ marginTop: 18 }}>Demo mode · sign in as one of the people in the sign-off chain:</p>
         <div className="people">{cfg.demo_users.map((d) => (
           <button key={d.username} onClick={() => quick(d.username)}><b>{d.name}</b><small>{ROLE_LABEL[d.role]}</small></button>
@@ -50,6 +52,7 @@ export default function App() {
   const [param, setParam] = useState(() => location.hash.slice(1).split("/")[1] || "");
   const [queueCount, setQueueCount] = useState(0);
   const [toast, setToast] = useState("");
+  const [touring, setTouring] = useState(false);
 
   const go = useCallback((p, prm = "") => { setPage(p); setParam(String(prm)); location.hash = prm ? `${p}/${prm}` : p; window.scrollTo(0, 0); }, []);
   const say = useCallback((t) => { setToast(t); setTimeout(() => setToast(""), 2800); }, []);
@@ -67,9 +70,9 @@ export default function App() {
   useEffect(() => { refreshQueue(); }, [me, page, refreshQueue]);
 
   if (me === undefined) return null;
-  if (!me) return <Login onIn={setMe} />;
+  if (!me) return <Login onIn={setMe} onTour={() => setTouring(true)} />;
 
-  const switchTo = async (username) => { setMe(await api("/auth/demo-switch", { method: "POST", body: { username } })); say("Switched person"); };
+  const switchTo = async (username, quiet) => { const u = await api("/auth/demo-switch", { method: "POST", body: { username } }); setMe(u); if (!quiet) say("Switched person"); return u; };
   const logout = async () => { await api("/auth/logout", { method: "POST" }); setMe(null); };
   const props = { me, go, param, say, refreshQueue };
   const P = { dashboard: Dashboard, apps: Applications, scan: NewScan, findings: Findings, queue: Queue, reports: Reports, settings: Settings, audit: Audit }[page] || Dashboard;
@@ -89,6 +92,7 @@ export default function App() {
         <div className="top">
           <h1>{NAV.find(([k]) => k === page)?.[1] || "Dashboard"}</h1>
           <div className="sp" />
+          {cfg.demo && <button className="btn gold sm" onClick={() => setTouring(true)} disabled={touring}>▶ Guided tour</button>}
           {cfg.demo && (
             <div className="row small"><span className="muted">Acting as</span>
               <select style={{ width: 210 }} value={me.username} onChange={(e) => switchTo(e.target.value)}>
@@ -96,12 +100,13 @@ export default function App() {
               </select>
             </div>
           )}
-          <div className="who"><div className="avatar">{me.name[0]}</div><div><b>{me.name}</b><div className="muted small">{me.roles.map((r) => ROLE_LABEL[r]).join(", ")}</div></div></div>
+          <div className="who" data-tour="who"><div className="avatar">{me.name[0]}</div><div><b>{me.name}</b><div className="muted small">{me.roles.map((r) => ROLE_LABEL[r]).join(", ")}</div></div></div>
           <button className="btn ghost sm" onClick={logout}>Sign out</button>
         </div>
         <div className="page"><P key={page + param + me.id} {...props} /></div>
       </div>
-      {toast && <div className="toast">{toast}</div>}
+      {toast && !touring && <div className="toast">{toast}</div>}
+      {touring && <Tour go={go} switchTo={(u) => switchTo(u, true)} onClose={() => setTouring(false)} />}
     </div>
   );
 }

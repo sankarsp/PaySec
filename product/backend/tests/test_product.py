@@ -25,7 +25,9 @@ def wait_scan(c, sid):
     raise AssertionError("scan did not finish")
 
 
-def test_engine_finds_known_issues():
+def test_engine_finds_known_issues(monkeypatch):
+    from paysec.scanners import external
+    monkeypatch.setattr(external, "DISABLED", {"semgrep", "trivy", "gitleaks"})  # built-in rules on their own
     root = sample.create(tempfile.mkdtemp())
     res = engine.scan_path(str(root))
     names = {p.name for p in res["projects"]}

@@ -23,6 +23,17 @@ About an hour, including loading the sample app.
 7. **Sample app first:** sign in as a Pen tester → **New scan** → **Sample app**. Walk one finding through the full sign-off to confirm everything works.
 8. **Your code:** put a copy (or a read-only mount) of the repositories under `PAYSEC_SCAN_SOURCE`, then scan `/scan/<folder>`.
 
+## Scan engines and air-gapped networks
+
+The image includes Semgrep, Trivy and Gitleaks. Check them with `docker compose exec app paysec engines`.
+
+Trivy needs its vulnerability database. By default the app downloads it at start-up and every 12 hours (outbound HTTPS to `ghcr.io` / `mirror.gcr.io`). For networks with no internet access, do one of these:
+
+- Mirror the databases into your internal registry and set `TRIVY_DB_REPOSITORY` and `TRIVY_JAVA_DB_REPOSITORY` in `.env`.
+- Or, on a machine with internet, run `trivy image --download-db-only --cache-dir ./trivy-cache` and `trivy image --download-java-db-only --cache-dir ./trivy-cache`, copy `trivy-cache/` into the data volume at `/data/trivy-cache`, and set `PAYSEC_TRIVY_DB_UPDATE=0`. Refresh it weekly.
+
+Until the database is loaded, Trivy still checks infrastructure files, and the built-in advisory list covers the best-known library CVEs.
+
 ## TLS
 
 Put the app behind your standard reverse proxy or load balancer (TLS 1.2+), and keep `PAYSEC_SECURE_COOKIE=1`.

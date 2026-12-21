@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from . import auth, db as D, integrations, licence, report, runner, triage, workflow
 from .auth import current_user, get_db, require
 from .engine import ALL_CHECKS, to_sarif
+from .scanners import external
 
 VERSION = "1.0.0"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
@@ -73,6 +74,7 @@ def startup():
         db.commit()
     db.close()
     runner.poll_sandbox()
+    runner.trivy_db_updater()
 
 
 # ---------------- auth ----------------
@@ -208,7 +210,7 @@ class ScanIn(BaseModel):
 def scan_out(s: D.Scan):
     return {"id": s.id, "application_id": s.application_id, "application": s.application.name, "kind": s.kind, "target": s.target,
             "checks": s.checks, "status": s.status, "progress": s.progress, "error": s.error, "authorised_by": s.authorised_by,
-            "authorisation_ref": s.authorisation_ref, "summary": s.summary, "created_at": s.created_at, "finished_at": s.finished_at,
+            "authorisation_ref": s.authorisation_ref, "summary": s.summary, "engines": (s.summary or {}).get("engines", {}), "created_at": s.created_at, "finished_at": s.finished_at,
             "components": len(s.sbom.get("components", [])) if s.sbom else 0}
 
 
@@ -302,7 +304,8 @@ def _404():
 def finding_out(f: D.Finding, u: D.User | None = None, full=False):
     d = {"id": f.id, "scan_id": f.scan_id, "application_id": f.application_id, "project": f.project, "rule_id": f.rule_id,
          "area": f.area, "severity": f.severity, "title": f.title, "file": f.file, "line": f.line, "status": f.status,
-         "status_label": workflow.STATUS_LABEL.get(f.status, f.status), "ticket_ref": f.ticket_ref, "cwe": f.cwe}
+         "status_label": workflow.STATUS_LABEL.get(f.status, f.status), "ticket_ref": f.ticket_ref, "cwe": f.cwe,
+         "engine": (f.extra or {}).get("engine", "paysec"), "confirmed_by": (f.extra or {}).get("confirmed_by", []), "extra": f.extra or {}}
     if full:
         d.update({"snippet": f.snippet, "fix": f.fix, "meaning": f.meaning, "impact": f.impact, "fp_reason": f.fp_reason,
                   "fp_evidence": f.fp_evidence, "fingerprint": f.fingerprint, "extra": f.extra,
@@ -557,7 +560,7 @@ def settings(u=Depends(current_user)):
     return {"version": VERSION, "licence": licence.status(), "integrations": integrations.configured(),
             "sso": {"enabled": auth.oidc_enabled(), "name": auth.OIDC["name"], "issuer": auth.OIDC["issuer"]},
             "sandbox": bool(runner.SANDBOX), "git_token": bool(os.environ.get("PAYSEC_GIT_TOKEN")), "scan_roots": runner.SCAN_ROOTS, "database": D.engine.url.get_backend_name(),
-            "roles": workflow.ROLES, "fp_reasons": workflow.FP_REASONS, "checks": ALL_CHECKS, "demo": DEMO}
+            "engines": external.available(), "roles": workflow.ROLES, "fp_reasons": workflow.FP_REASONS, "checks": ALL_CHECKS, "demo": DEMO}
 
 
 @app.get("/api/audit")

@@ -1,0 +1,221 @@
+"""Open-source engines behind PaySec's workflow and reports.
+
+  Semgrep CE (LGPL-2.1)  data-flow code analysis with PaySec's own rules (scanners/semgrep/*.yml)
+  Trivy      (Apache-2.0) open-source vulnerabilities (full advisory DB) and IaC / container misconfiguration
+  Gitleaks   (MIT)        secrets, 150+ provider-specific patterns
+
+Each engine runs as a separate process, offline, with telemetry and update checks off.
+If an engine isn't installed, PaySec's built-in rules still cover that area and the
+scan summary says which engines ran.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .base import Finding, mask
+
+TIMEOUT = int(os.environ.get("PAYSEC_ENGINE_TIMEOUT", "900"))
+RULES_DIR = Path(__file__).parent / "semgrep"
+# Optional extra Semgrep rule packs the bank has rights to (comma-separated paths)
+EXTRA_SEMGREP = [p for p in os.environ.get("PAYSEC_SEMGREP_EXTRA_RULES", "").split(",") if p]
+# Trivy's vulnerability DB: refreshed by the app (which has network) into this folder; the sandbox reads it.
+TRIVY_CACHE = os.environ.get("PAYSEC_TRIVY_CACHE", os.path.join(os.environ.get("PAYSEC_DATA", os.path.expanduser("~/.paysec")), "trivy-cache"))
+DISABLED = {e.strip() for e in os.environ.get("PAYSEC_ENGINES_DISABLED", "").split(",") if e.strip()}
+
+QUIET_ENV = {
+    "SEMGREP_ENABLE_VERSION_CHECK": "0", "SEMGREP_SEND_METRICS": "off",
+    "TRIVY_DISABLE_TELEMETRY": "true", "TRIVY_SKIP_VERSION_CHECK": "true", "NO_COLOR": "1",
+}
+
+SEV_SEMGREP = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
+SEV_TRIVY = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "UNKNOWN": "low"}
+CRIT_SECRETS = ("aws", "private-key", "stripe", "gcp-service-account", "azure", "square", "paypal", "adyen", "braintree", "github-pat", "gitlab-pat")
+
+
+def _bin(name):
+    return None if name in DISABLED else shutil.which(name)
+
+
+def _version(cmd):
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env={**os.environ, **QUIET_ENV})
+        line = (out.stdout or out.stderr).strip().splitlines()
+        return line[0][:60] if line else "unknown"
+    except Exception:
+        return "unknown"
+
+
+def available() -> dict:
+    """Which engines this host or sandbox has. Shown on the Settings page and in each scan."""
+    out = {}
+    for name, cmd in (("semgrep", ["semgrep", "--version"]), ("trivy", ["trivy", "--version"]), ("gitleaks", ["gitleaks", "version"])):
+        b = _bin(name)
+        out[name] = {"installed": bool(b), "version": _version(cmd) if b else "", "disabled": name in DISABLED}
+    out["trivy"]["db"] = (Path(TRIVY_CACHE) / "db" / "trivy.db").exists()
+    return out
+
+
+def _run(args, cwd, timeout=TIMEOUT, env_extra=None):
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                          env={**os.environ, **QUIET_ENV, **(env_extra or {})})
+
+
+def _line_text(root: Path, rel: str, line: int) -> str:
+    try:
+        with open(root / rel, errors="replace") as fh:
+            for i, t in enumerate(fh, 1):
+                if i == line:
+                    return t.strip()[:240]
+    except OSError:
+        pass
+    return ""
+
+
+# ------------------------------------------------------------------ Semgrep
+def semgrep(root: Path, project: str) -> tuple[list[Finding], str]:
+    if not _bin("semgrep"):
+        return [], "not installed"
+    configs = [str(p) for p in sorted(RULES_DIR.glob("*.yml"))] + EXTRA_SEMGREP
+    args = ["semgrep", "scan", "--json", "--metrics=off", "--disable-version-check", "--quiet", "--no-git-ignore",
+            "--timeout", "30", "--max-target-bytes", "1500000",
+            "--exclude", "node_modules", "--exclude", "vendor", "--exclude", "dist", "--exclude", "build"]
+    for c in configs:
+        args += ["--config", c]
+    with tempfile.TemporaryDirectory() as home:  # semgrep writes settings to $HOME; keep the sandbox read-only elsewhere
+        r = _run(args + ["."], cwd=root, env_extra={"HOME": home, "XDG_CONFIG_HOME": home})
+    if r.returncode not in (0, 1) or not r.stdout.strip().startswith("{"):
+        return [], f"failed (exit {r.returncode}): {(r.stderr or '').strip()[-200:]}"
+    data = json.loads(r.stdout)
+    out = []
+    for res in data.get("results", []):
+        md = res.get("extra", {}).get("metadata", {}) or {}
+        m = re.search(r"paysec\.((?:py|js|java|go|any)\..+)$", res["check_id"])
+        rid = m.group(1) if m else res["check_id"].split(".")[-1]
+        rel, line = res["path"].lstrip("./"), res["start"]["line"]
+        sev = md.get("paysec_severity") or SEV_SEMGREP.get(res.get("extra", {}).get("severity", ""), "medium")
+        cwe = md.get("cwe", "")
+        if isinstance(cwe, list):
+            cwe = (cwe[0] if cwe else "").split(":")[0]
+        out.append(Finding(f"SG-{rid}", "SAST", sev, md.get("paysec_title") or res["extra"].get("message", rid), rel, line,
+                           _line_text(root, rel, line), md.get("fix") or res["extra"].get("message", ""),
+                           md.get("meaning", res["extra"].get("message", "")), md.get("impact", ""), project, cwe,
+                           extra={"engine": "semgrep", "dataflow": True}).finalise())
+    return out, f"ok · {len(out)} findings"
+
+
+# ------------------------------------------------------------------ Trivy
+def _trivy_cache_for_scan() -> str | None:
+    """The sandbox mounts the shared cache read-only; Trivy needs a writable copy."""
+    src = Path(TRIVY_CACHE)
+    if not (src / "db" / "trivy.db").exists():
+        return None
+    if os.access(src, os.W_OK):
+        return str(src)
+    dst = Path(tempfile.gettempdir()) / "paysec-trivy-cache"
+    stamp = (src / "db" / "metadata.json")
+    if not (dst / "db" / "metadata.json").exists() or (stamp.exists() and stamp.stat().st_mtime > (dst / "db" / "metadata.json").stat().st_mtime):
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns("fanal"))
+    return str(dst)
+
+
+def trivy(root: Path, project: str) -> tuple[list[Finding], str]:
+    if not _bin("trivy"):
+        return [], "not installed"
+    cache = _trivy_cache_for_scan()
+    scanners = "vuln,misconfig" if cache else "misconfig"
+    with tempfile.TemporaryDirectory() as tmp:
+        report = os.path.join(tmp, "trivy.json")
+        args = ["trivy", "fs", "--quiet", "--format", "json", "--output", report, "--scanners", scanners,
+                "--skip-db-update", "--skip-java-db-update", "--skip-check-update", "--offline-scan",
+                "--disable-telemetry", "--skip-version-check", "--cache-backend", "memory",
+                "--cache-dir", cache or os.path.join(tmp, "cache"), "--timeout", f"{TIMEOUT}s", "."]
+        r = _run(args, cwd=root)
+        if r.returncode != 0 or not os.path.exists(report):
+            return [], f"failed (exit {r.returncode}): {(r.stderr or '').strip()[-200:]}"
+        data = json.load(open(report))
+    findings = parse_trivy(data, root, project)
+    note = "" if cache else " · vulnerability DB not loaded yet (misconfiguration only)"
+    return findings, f"ok · {len(findings)} findings{note}"
+
+
+def parse_trivy(data: dict, root: Path, project: str) -> list[Finding]:
+    out = []
+    for res in data.get("Results") or []:
+        target = (res.get("Target") or "").lstrip("./")
+        for v in res.get("Vulnerabilities") or []:
+            pkg, ver, fixed = v.get("PkgName", ""), v.get("InstalledVersion", ""), v.get("FixedVersion", "")
+            vid = v.get("VulnerabilityID", "")
+            title = (v.get("Title") or (v.get("Description") or "known vulnerability")[:90]).rstrip(".")
+            cwes = v.get("CweIDs") or []
+            out.append(Finding(
+                f"SCA-{vid}", "Third-party", SEV_TRIVY.get(v.get("Severity", "UNKNOWN"), "low"), f"{pkg} {ver}: {title}", target, 1,
+                f"{pkg}@{ver}",
+                f"Upgrade {pkg} to {fixed} or later, then re-run the scan." if fixed else f"No fixed version of {pkg} yet. Replace it, or reduce exposure and track {vid}.",
+                f"A library the app depends on has a published vulnerability ({vid}).",
+                "Attackers use public exploits for known library flaws.", project, cwes[0] if cwes else "",
+                extra={"engine": "trivy", "advisory": vid, "package": pkg, "version": ver, "fixed": fixed, "url": v.get("PrimaryURL", "")}).finalise())
+        for m in res.get("Misconfigurations") or []:
+            if m.get("Status", "FAIL") != "FAIL":
+                continue
+            cm = m.get("CauseMetadata") or {}
+            line = cm.get("StartLine") or 1
+            typ = (res.get("Type") or m.get("Type") or "").lower()
+            area = "Container" if typ in ("dockerfile", "docker-compose", "compose") else "Cloud"
+            mid = m.get("ID") or m.get("AVDID", "")
+            out.append(Finding(
+                f"IAC-{mid}", area, SEV_TRIVY.get(m.get("Severity", "UNKNOWN"), "low"), m.get("Title") or m.get("Message", mid), target, line,
+                _line_text(root, target, line) or (m.get("Message") or "")[:240],
+                m.get("Resolution") or "See the referenced guidance.", m.get("Message") or m.get("Description", ""), m.get("Description", ""), project,
+                extra={"engine": "trivy", "check": mid, "url": m.get("PrimaryURL", "")}).finalise())
+    return out
+
+
+def trivy_update_db() -> str:
+    """Run where the network is allowed (the app container), never in the sandbox."""
+    if not _bin("trivy"):
+        return "trivy not installed"
+    os.makedirs(TRIVY_CACHE, exist_ok=True)
+    r = _run(["trivy", "image", "--download-db-only", "--cache-dir", TRIVY_CACHE, "--quiet", "--disable-telemetry", "--skip-version-check"], cwd=TRIVY_CACHE, timeout=1800)
+    r2 = _run(["trivy", "image", "--download-java-db-only", "--cache-dir", TRIVY_CACHE, "--quiet", "--disable-telemetry", "--skip-version-check"], cwd=TRIVY_CACHE, timeout=1800)
+    return "ok" if r.returncode == 0 else f"failed: {(r.stderr or '')[-200:]}" + ("" if r2.returncode == 0 else " (java DB failed)")
+
+
+# ------------------------------------------------------------------ Gitleaks
+def gitleaks(root: Path, project: str) -> tuple[list[Finding], str]:
+    if not _bin("gitleaks"):
+        return [], "not installed"
+    with tempfile.TemporaryDirectory() as tmp:
+        report = os.path.join(tmp, "gitleaks.json")
+        r = _run(["gitleaks", "dir", ".", "--report-format", "json", "--report-path", report, "--redact", "--no-banner",
+                  "--exit-code", "0", "--log-level", "error", "--max-target-megabytes", "2"], cwd=root)
+        if r.returncode != 0 or not os.path.exists(report):
+            return [], f"failed (exit {r.returncode}): {(r.stderr or '').strip()[-200:]}"
+        data = json.load(open(report)) or []
+    findings = parse_gitleaks(data, root, project)
+    return findings, f"ok · {len(findings)} findings"
+
+
+def parse_gitleaks(data: list, root: Path, project: str) -> list[Finding]:
+    out = []
+    for g in data:
+        rid = g.get("RuleID", "secret")
+        rel = (g.get("File") or "").lstrip("./")
+        line = g.get("StartLine") or 1
+        sev = "critical" if any(k in rid.lower() for k in CRIT_SECRETS) else "high"
+        snippet = mask(_line_text(root, rel, line) or g.get("Match", ""))
+        out.append(Finding(
+            f"GL-{rid}", "Passwords", sev, g.get("Description") or f"Secret detected ({rid})", rel, line, snippet,
+            "Revoke and rotate this secret now, remove it from the code and its history, and load it at runtime from a vault, KMS or HSM.",
+            "A credential or key is written in the code.", "Anyone with access to the code can use it to reach that system.", project, "CWE-798",
+            extra={"engine": "gitleaks", "rule": rid}).finalise())
+    return out
+
+
+ENGINES = {"code": [("semgrep", semgrep)], "passwords": [("gitleaks", gitleaks)], "third_party": [("trivy", trivy)], "infra": [("trivy", trivy)]}

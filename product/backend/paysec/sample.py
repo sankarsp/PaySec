@@ -80,6 +80,11 @@ router.get("/me", (req, res) => {
   document.getElementById("name").innerHTML = user.name;
 });
 
+router.post("/refunds", async (req, res) => {
+  const refund = await stripe.refunds.create({ charge: req.body.charge_id, amount: req.body.amount });
+  res.json(refund);
+});
+
 const agent = new https.Agent({ rejectUnauthorized: false });
 console.log("refund for card_number", req.body.card_number);
 module.exports = router;

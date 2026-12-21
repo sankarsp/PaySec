@@ -91,6 +91,7 @@ def _ingest(db, scan: D.Scan, projects: list[dict], suppressed: list[dict], seco
             counts[f["severity"]] += 1
     scan.summary = {"counts": counts, "projects": [{"name": p["name"], "types": p["types"], "files": p["files_scanned"]} for p in projects],
                     "project_order": order, "seconds": seconds,
+                    "engines": engine.summarise_engines([type("P", (), {"engines": p.get("engines", {})}) for p in projects]),
                     "suppressed": [{"title": f["title"], "project": f["project"], "file": f["file"], "line": f["line"],
                                     "reason": supp_meta.get(f["fingerprint"], "Approved false positive")} for f in suppressed]}
     if comps_all:
@@ -101,7 +102,7 @@ def _ingest(db, scan: D.Scan, projects: list[dict], suppressed: list[dict], seco
 
 
 def _ser_projects(result):
-    return [{"name": p.name, "types": p.types, "files_scanned": p.files_scanned, "components": p.components,
+    return [{"name": p.name, "types": p.types, "files_scanned": p.files_scanned, "components": p.components, "engines": p.engines,
              "findings": [f.to_dict() for f in p.findings]} for p in result["projects"]], [f.to_dict() for f in result["suppressed"]]
 
 
@@ -150,6 +151,19 @@ def run_scan(scan_id: int):
 
 def start(scan_id: int):
     threading.Thread(target=run_scan, args=(scan_id,), daemon=True).start()
+
+
+def trivy_db_updater():
+    """Keep Trivy's vulnerability DB fresh (app side only: the sandbox has no network)."""
+    if os.environ.get("PAYSEC_TRIVY_DB_UPDATE", "1") != "1":
+        return
+    from .scanners import external
+    def loop():
+        while True:
+            st = external.trivy_update_db()
+            print(f"Trivy vulnerability DB update: {st}", flush=True)
+            time.sleep(int(os.environ.get("PAYSEC_TRIVY_DB_HOURS", "12")) * 3600)
+    threading.Thread(target=loop, daemon=True).start()
 
 
 def poll_sandbox():

@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .scanners import base, rules, sca
+from .scanners import base, external, rules, sca
 from .scanners.base import Finding, SEV_WEIGHT
 
 CHECKS = {
@@ -33,6 +33,7 @@ class ProjectResult:
     findings: list[Finding] = field(default_factory=list)
     components: list[dict] = field(default_factory=list)
     files_scanned: int = 0
+    engines: dict = field(default_factory=dict)
 
     @property
     def risk(self) -> int:
@@ -105,9 +106,68 @@ def scan_project(name: str, path: Path, types: list[str], checks: list[str]) -> 
         if k not in seen:
             seen.add(k)
             uniq.append(f)
+    uniq = merge_external(uniq, run_engines(path, name, checks, pr.engines))
     order = {s: i for i, s in enumerate(base.SEVERITIES)}
     pr.findings = sorted(uniq, key=lambda f: (order[f.severity], f.area, f.file, f.line))
     return pr
+
+
+def run_engines(path: Path, project: str, checks: list[str], status: dict) -> list[Finding]:
+    found, ran = [], set()
+    for check in checks:
+        for eng, fn in external.ENGINES.get(check, []):
+            if eng in ran:
+                continue
+            ran.add(eng)
+            try:
+                fs, st = fn(path, project)
+            except Exception as e:  # an engine problem never stops the scan; built-in rules still ran
+                fs, st = [], f"failed: {type(e).__name__}: {e}"[:200]
+            status[eng] = st
+            found += fs
+    keep_areas = set()
+    if "third_party" in checks:
+        keep_areas.add("Third-party")
+    if "infra" in checks:
+        keep_areas |= {"Cloud", "Container"}
+    if "code" in checks:
+        keep_areas.add("SAST")
+    if "passwords" in checks:
+        keep_areas.add("Passwords")
+    return [f for f in found if f.area in keep_areas]
+
+
+def _key(f: Finding):
+    if f.area == "Third-party":
+        return ("sca", f.extra.get("package", "").lower(), f.extra.get("version", ""), f.extra.get("advisory", ""))
+    return ("loc", f.file, f.line, f.area)
+
+
+def merge_external(builtin: list[Finding], ext: list[Finding]) -> list[Finding]:
+    """One finding per issue. Where an engine and a built-in rule flag the same thing, keep one and record
+    that both found it. Data-flow (Semgrep) results replace pattern matches on the same line, because they
+    prove the input reaches the dangerous call; elsewhere the payments-tuned built-in wording is kept."""
+    by_key = {}
+    for f in builtin:
+        f.extra.setdefault("engine", "paysec")
+        by_key.setdefault(_key(f), f)
+    out = list(builtin)
+    for e in ext:
+        k = _key(e)
+        b = by_key.get(k)
+        if b is None:
+            by_key[k] = e
+            out.append(e)
+            continue
+        if e.extra.get("dataflow") and b.extra.get("engine") == "paysec":
+            e.extra["confirmed_by"] = sorted(set(b.extra.get("confirmed_by", [])) | {"paysec"})
+            out[out.index(b)] = e
+            by_key[k] = e
+        else:
+            b.extra["confirmed_by"] = sorted(set(b.extra.get("confirmed_by", [])) | {e.extra.get("engine", "engine")})
+            if e.extra.get("fixed") and not b.extra.get("fixed"):
+                b.extra["fixed"] = e.extra["fixed"]
+    return out
 
 
 def apply_suppressions(projects: list[ProjectResult], suppressions: dict[str, str]):
@@ -141,7 +201,21 @@ def scan_path(path: str, checks: list[str] | None = None, suppressions: dict | N
     suppressed = apply_suppressions(projects, suppressions or {})
     projects.sort(key=lambda p: -p.risk)
     return {"root": str(root), "checks": checks, "projects": projects, "suppressed": suppressed,
-            "seconds": round(time.time() - t0, 2)}
+            "seconds": round(time.time() - t0, 2), "engines": summarise_engines(projects)}
+
+
+def summarise_engines(projects) -> dict:
+    out = {}
+    for p in projects:
+        for eng, st in p.engines.items():
+            prev = out.get(eng)
+            if prev is None or (not st.startswith("ok") and prev.startswith("ok")):
+                out[eng] = st
+            elif st.startswith("ok") and prev.startswith("ok"):
+                n = lambda x: int(x.split("·")[1].split()[0]) if "·" in x and x.split("·")[1].split()[0].isdigit() else 0
+                tail = "·".join(prev.split("·")[2:])
+                out[eng] = f"ok · {n(prev) + n(st)} findings" + (f" ·{tail}" if tail else "")
+    return out
 
 
 def to_sarif(result: dict) -> dict:

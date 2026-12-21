@@ -3,6 +3,10 @@ import { PieChart, Pie, Cell, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, 
 import { api, SEVS, SEV_COL, ROLE_LABEL, CHECK_LABEL, ACTION_UI, fmt } from "./api.js";
 
 const Sev = ({ s }) => <span className={"sev " + s}>{s}</span>;
+const ENGINE_NAME = { paysec: "PaySec rules", semgrep: "Semgrep", trivy: "Trivy", gitleaks: "Gitleaks" };
+const EngineTag = ({ e, dataflow }) => <span className="pill" title={dataflow ? "Traced from where input enters to where it is dangerous" : ""}>{ENGINE_NAME[e] || e}{dataflow ? " · data-flow" : ""}</span>;
+const EngineLine = ({ engines }) => !engines || !Object.keys(engines).length ? null : (
+  <div className="small muted" style={{ margin: "6px 0" }}>Engines: PaySec rules · {Object.entries(engines).map(([k, v]) => `${ENGINE_NAME[k] || k} ${v.startsWith("ok") ? "✓" : "— " + v}`).join(" · ")}</div>);
 const Status = ({ f }) => <span className={"pill " + f.status}>{f.status_label}</span>;
 const Loading = () => <div className="card muted">Loading…</div>;
 const useLoad = (fn, deps = []) => {
@@ -32,7 +36,7 @@ export function Dashboard({ go }) {
       <button className="btn gold" onClick={() => go("scan")}>Run your first scan</button></div>);
   return (<>
     {lic.state !== "active" && <div className={"banner" + (lic.state === "expired" ? " red" : "")}>{lic.message}</div>}
-    <div className="grid g4" style={{ marginBottom: 14 }}>
+    <div className="grid g4" style={{ marginBottom: 14 }} data-tour="kpis">
       <div className="card kpi crit"><b>{d.severity.critical}</b><span>Critical open or in progress</span></div>
       <div className="card kpi high"><b>{d.severity.high}</b><span>High</span></div>
       <div className="card kpi"><b>{d.open}</b><span>Open in sign-off workflow</span></div>
@@ -47,14 +51,14 @@ export function Dashboard({ go }) {
           </Pie><Tooltip /><Legend />
           <text x="50%" y="45%" textAnchor="middle" dominantBaseline="middle" style={{ fontSize: 26, fontWeight: 800, fill: "#1b2a41" }}>{total}</text>
         </PieChart></ResponsiveContainer></div>
-      <div className="card" style={{ gridColumn: "span 2" }}><h3>Where the risk is</h3><div className="sub">Findings by area, stacked by severity</div>
+      <div className="card" style={{ gridColumn: "span 2" }} data-tour="areas"><h3>Where the risk is</h3><div className="sub">Findings by area, stacked by severity</div>
         <ResponsiveContainer width="100%" height={210}><BarChart data={d.areas} layout="vertical" margin={{ left: 20 }}>
           <XAxis type="number" allowDecimals={false} /><YAxis type="category" dataKey="area" width={90} /><Tooltip /><Legend />
           {SEVS.map((s) => <Bar key={s} dataKey={s} stackId="a" fill={SEV_COL[s]} onClick={(x) => go("findings", "area=" + x.area)} cursor="pointer" />)}
         </BarChart></ResponsiveContainer></div>
     </div>
     <div className="grid g2" style={{ marginBottom: 14 }}>
-      <div className="card"><h3>Projects ranked by risk</h3><div className="sub">Risk = 10 × critical + 5 × high + 2 × medium + 1 × low</div>
+      <div className="card" data-tour="projects"><h3>Projects ranked by risk</h3><div className="sub">Risk = 10 × critical + 5 × high + 2 × medium + 1 × low</div>
         <table><thead><tr><th>Project</th><th>Risk</th><th>Crit</th><th>High</th><th>Med</th><th>Low</th></tr></thead><tbody>
           {d.projects.map((p) => (<tr key={p.project}><td><b>{p.project}</b></td><td>{p.risk}</td><td>{p.critical}</td><td>{p.high}</td><td>{p.medium}</td><td>{p.low}</td></tr>))}
         </tbody></table></div>
@@ -104,7 +108,7 @@ export function Applications({ me, go, say }) {
       <div className="row" style={{ marginTop: 14 }}><button className="btn" disabled={!form.name} onClick={save}>Save and set review tier</button><button className="btn ghost" onClick={() => setForm(null)}>Cancel</button></div>
     </div>)}
     <div className="card"><table><thead><tr><th>Application</th><th>Review tier</th><th>Owner</th><th>Open (latest scan)</th><th>Last scan</th><th></th></tr></thead><tbody>
-      {apps.map((a) => (<tr key={a.id}><td><b>{a.name}</b><div className="muted small">{a.description}</div></td><td>{a.tier}</td><td>{a.business_owner}</td>
+      {apps.map((a, ai) => (<tr key={a.id}><td><b>{a.name}</b><div className="muted small">{a.description}</div></td><td data-tour={ai === 0 ? "tier" : undefined}>{a.tier}</td><td>{a.business_owner}</td>
         <td>{SEVS.map((s) => a.open[s] ? <span key={s} style={{ marginRight: 6 }}><Sev s={s} /> {a.open[s]}</span> : null)}</td>
         <td>{a.last_scan_at ? fmt(a.last_scan_at) : <span className="muted">never</span>}</td>
         <td className="row"><button className="btn sm" onClick={() => go("scan", a.id)}>Scan</button>{a.last_scan && <button className="btn sm ghost" onClick={() => go("findings", "scan_id=" + a.last_scan)}>Findings</button>}</td></tr>))}
@@ -152,6 +156,7 @@ export function NewScan({ me, go, param, say }) {
         <div className="progress"><div /></div><p className="muted">{scan.progress || "Starting…"}</p></>) : (<>
         <p className="ok"><b>Finished.</b> {scan.summary.projects.length} projects, {scan.summary.projects.reduce((a, p) => a + p.files, 0)} files in {scan.summary.seconds}s.
           {scan.summary.suppressed?.length > 0 && ` ${scan.summary.suppressed.length} known false positives suppressed (code unchanged).`}</p>
+        <EngineLine engines={scan.summary.engines} />
         <div className="grid g4" style={{ margin: "12px 0" }}>{SEVS.map((s) => <div key={s} className="card kpi" style={{ borderTop: `3px solid ${SEV_COL[s]}` }}><b>{c[s]}</b><span>{s}</span></div>)}</div>
         <div className="row"><button className="btn gold" onClick={() => go("findings", "scan_id=" + scan.id)}>Review findings</button>
           <button className="btn ghost" onClick={() => go("dashboard")}>Dashboard</button><button className="btn ghost" onClick={() => setScan(null)}>New scan</button></div></>)}
@@ -176,7 +181,7 @@ export function NewScan({ me, go, param, say }) {
       {kind !== "url" && <><h3 style={{ marginTop: 18 }}>2. Checks</h3><div className="checks">{Object.entries(CHECK_LABEL).map(([k, l]) => (
         <label key={k}><input type="checkbox" checked={checks.includes(k)} onChange={(e) => setChecks(e.target.checked ? [...checks, k] : checks.filter((x) => x !== k))} />{l}</label>))}</div></>}
     </div>
-    <div className="card">
+    <div className="card" data-tour="scan-auth">
       <h3>{kind === "url" ? "2" : "3"}. Written authorisation</h3>
       <p className="muted small">PaySec Review records the system owner's authorisation with every scan. It does not replace it.</p>
       <label>Authorised by (system owner)</label><input value={auth.authorised_by} onChange={(e) => setAuth({ ...auth, authorised_by: e.target.value })} placeholder="Name, title" />
@@ -261,17 +266,19 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
       <div className="row"><Sev s={f.severity} /><span className="pill">{f.area}</span>{f.cwe && <span className="pill">{f.cwe}</span>}<span className="muted small">#{f.id} · {f.rule_id}</span><div style={{ flex: 1 }} /><button className="btn ghost sm" onClick={onClose}>Close</button></div>
       <h2>{f.title}</h2>
       <div className="mono muted">{f.project} / {f.file}{f.line ? ":" + f.line : ""}</div>
+      <div className="row small" style={{ marginTop: 6 }} data-tour="drawer-found"><span className="muted">Found by</span><EngineTag e={f.extra?.engine || "paysec"} dataflow={f.extra?.dataflow} />
+        {(f.extra?.confirmed_by || []).map((e) => <span key={e} className="row small"><span className="muted">· confirmed by</span><EngineTag e={e} /></span>)}</div>
       <div className="code" style={{ marginTop: 10 }}>{f.snippet}</div>
-      <div className="explain"><div><b>What it means</b>{f.meaning || "—"}</div><div><b>Real impact if it goes wrong</b>{f.impact || "—"}</div></div>
+      <div className="explain" data-tour="drawer-explain"><div><b>What it means</b>{f.meaning || "—"}</div><div><b>Real impact if it goes wrong</b>{f.impact || "—"}</div></div>
       <div className="card" style={{ background: "#f7fbf7", borderColor: "#cfe6d2" }}><b>How to fix</b><p style={{ margin: "6px 0 0" }}>{f.fix}</p></div>
 
-      <h3 style={{ marginTop: 18 }}>Sign-off</h3>
+      <div data-tour="drawer-flow"><h3 style={{ marginTop: 18 }}>Sign-off</h3>
       {!isFp ? <div className="flow">{REAL_L.map((l, i) => <span key={l} className={f.status === "closed" || i < idx ? "done" : i === idx ? "now" : ""}>{l}</span>)}</div>
         : <div className="flow">{["Pen tester proposes", "TISO approves", ...(f.severity === "critical" ? ["ISO endorses"] : []), "Dismissed · on record"].map((l, i) => {
           const at = { fp_proposed: 1, fp_tiso_approved: 2, dismissed: 9 }[f.status];
           return <span key={l} className={i < at ? "done" : i === at ? "now" : ""}>{l}</span>; })}</div>}
       <div><Status f={f} />{waitingOn && <span className="muted small"> · waiting on the {ROLE_LABEL[waitingOn]}</span>}</div>
-      {f.fp_reason && <p className="small"><b>False-positive reason:</b> {f.fp_reason} — {f.fp_evidence}</p>}
+      {f.fp_reason && <p className="small"><b>False-positive reason:</b> {f.fp_reason} — {f.fp_evidence}</p>}</div>
 
       {f.actions.length > 0 ? (<div className="actionbox">
         <div className="small muted" style={{ marginBottom: 8 }}>You can act as <b>{ROLE_LABEL[roleFor[f.actions[0]]]}</b>:</div>
@@ -284,11 +291,11 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
         {err && <div className="err">{err}</div>}
       </div>) : waitingOn && <p className="muted small">Nothing for you to sign on this finding right now.{err && <span className="err"> {err}</span>}</p>}
 
-      <h3 style={{ marginTop: 18 }}>Record</h3>
+      <div data-tour="drawer-record"><h3 style={{ marginTop: 18 }}>Record</h3>
       <div className="timeline">
         <div><b>Raised by scanner</b><div className="muted small">fingerprint {f.fingerprint}</div></div>
         {f.events.map((e, i) => (<div key={i}><b>{e.label}</b> · {e.user} <span className="muted">({e.role})</span><div className="muted small">{fmt(e.at)}</div>{e.comment && <div>“{e.comment}”</div>}</div>))}
-      </div>
+      </div></div>
       <div className="row"><input placeholder={"Add a comment as " + me.name} value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1 }} /><button className="btn sm ghost" onClick={addNote}>Comment</button></div>
       <h3 style={{ marginTop: 18 }}>Tickets</h3>
       {f.ticket_ref ? <p>Linked: <b>{f.ticket_ref}</b></p> : (<div className="row">
@@ -323,11 +330,11 @@ export function Reports() {
   if (!scans) return <Loading />;
   const done = scans.filter((s) => s.status === "done");
   return (<div className="card" style={{ padding: 0 }}><table><thead><tr><th>Scan</th><th>Application</th><th>Findings</th><th>Finished</th><th>Reports and exports</th></tr></thead><tbody>
-    {done.map((s) => (<tr key={s.id}><td>#{s.id}</td><td><b>{s.application}</b><div className="mono muted">{s.target}</div></td>
+    {done.map((s, si) => (<tr key={s.id}><td>#{s.id}</td><td><b>{s.application}</b><div className="mono muted">{s.target}</div></td>
       <td>{SEVS.map((v) => <span key={v} style={{ marginRight: 8 }}><Sev s={v} /> {s.summary.counts?.[v] ?? 0}</span>)}</td><td>{fmt(s.finished_at)}</td>
       <td className="row">
         <a className="btn sm" href={`/api/scans/${s.id}/report`} target="_blank" rel="noreferrer">Assessment report (PDF)</a>
-        <a className="btn sm gold" href={`/api/scans/${s.id}/board`} target="_blank" rel="noreferrer">Board summary</a>
+        <a className="btn sm gold" href={`/api/scans/${s.id}/board`} target="_blank" rel="noreferrer" data-tour={si === 0 ? "reports-board" : undefined}>Board summary</a>
         {s.components > 0 && <a className="btn sm ghost" href={`/api/scans/${s.id}/sbom`}>SBOM</a>}
         <a className="btn sm ghost" href={`/api/scans/${s.id}/sarif`}>SARIF</a>
         <a className="btn sm ghost" href={`/api/scans/${s.id}/export.csv`}>CSV</a>
@@ -353,7 +360,13 @@ export function Settings({ me, say }) {
       <table><tbody><tr><td>Version</td><td>{s.version}</td></tr><tr><td>Database</td><td>{s.database}</td></tr>
         <tr><td>Scan sandbox</td><td>{s.sandbox ? "Sealed (no network)" : "In-process (laptop mode)"}</td></tr>
         <tr><td>Scan roots</td><td className="mono">{s.scan_roots.length ? s.scan_roots.join(", ") : "Any folder"}</td></tr>
-        <tr><td>Single sign-on</td><td><Yes v={s.sso.enabled} /> {s.sso.enabled && s.sso.issuer}</td></tr></tbody></table></div>
+        <tr><td>Single sign-on</td><td><Yes v={s.sso.enabled} /> {s.sso.enabled && s.sso.issuer}</td></tr></tbody></table>
+      <h3 style={{ marginTop: 16 }}>Scan engines</h3>
+      <table><tbody><tr><td>PaySec rules</td><td><span className="ok">● Built in</span> · payments-specific checks, always on</td></tr>
+        {Object.entries(s.engines || {}).map(([k, v]) => <tr key={k}><td>{ENGINE_NAME[k]}</td><td>{v.installed ? <span className="ok">● {v.version}</span> : <span className="muted">○ Not installed</span>}
+          {k === "trivy" && v.installed && <span className="muted small"> · vulnerability DB {v.db ? "loaded" : "not loaded yet"}</span>}
+          {k === "semgrep" && <span className="muted small"> · data-flow code analysis</span>}{k === "gitleaks" && <span className="muted small"> · secrets</span>}</td></tr>)}</tbody></table>
+      <p className="small muted">Engines run offline in the scan sandbox with telemetry off. If one is missing, PaySec's built-in rules still cover that area.</p></div>
     <div className="card"><h3>Integrations</h3><table><tbody>
       <tr><td>Jira</td><td><Yes v={s.integrations.jira} /></td></tr><tr><td>ServiceNow</td><td><Yes v={s.integrations.servicenow} /></td></tr>
       <tr><td>Splunk (HEC)</td><td><Yes v={s.integrations.splunk} /></td></tr><tr><td>Microsoft Sentinel</td><td><Yes v={s.integrations.sentinel} /></td></tr></tbody></table>

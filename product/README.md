@@ -4,6 +4,17 @@ The working product behind https://paymentconsultant.top/pen-test/. It runs on t
 
 ## What it does
 
+PaySec runs proven open-source engines alongside its own payments-specific rules, then puts every result through the same sign-off workflow and reports:
+
+| Engine | Licence | Used for |
+|---|---|---|
+| **PaySec rules** (built in) | own | Payments-specific checks: card numbers in code, card data in logs, hardcoded encryption and master keys, payment-provider keys, TLS policy, CI/CD and mobile settings. Always on. |
+| **Semgrep CE** | LGPL-2.1 (called as a separate program) | Data-flow code analysis with **PaySec's own rules**: traces request data to SQL, shell, eval, deserialisation, file paths, outbound URLs, redirects, and payment amounts passed to charge/refund/transfer calls. Python, JavaScript/TypeScript, Java. |
+| **Trivy** | Apache-2.0 | Open-source vulnerabilities against Trivy's full advisory database; Dockerfile, Kubernetes, Terraform and CloudFormation misconfiguration. |
+| **Gitleaks** | MIT | 150+ provider-specific secret patterns. |
+
+When two engines flag the same issue it appears once, marked *confirmed by* the other. If an engine isn't installed, the built-in rules still cover that area, and each scan and report lists which engines ran.
+
 | Area | What's checked |
 |---|---|
 | Code (SAST) | Injection (SQL, OS command, eval), unsafe deserialisation, XSS sinks, TLS verification turned off, weak crypto, debug mode, card numbers and sensitive data in code or logs. Python, JavaScript/TypeScript, Java/Kotlin. |
@@ -14,7 +25,7 @@ The working product behind https://paymentconsultant.top/pen-test/. It runs on t
 | Mobile | Android manifest and network config, iOS ATS, insecure storage, WebView bridges. |
 | Live HTTPS / API | TLS 1.0/1.1 accepted, certificate trust and expiry, HSTS/CSP/clickjacking headers, cookie flags, CORS. Non-intrusive. |
 
-Plus the risk-based triage, the role-based **sign-off workflow** (Pen tester → Dev → Pen tester re-test → TISO → ITAO; false positives with TISO approval and ISO endorsement for Criticals; segregation of duties; suppression on re-scan), the dashboard, the assessment report and board summary (print to PDF), SARIF, CSV, the **drive scanner** CLI and the **GitHub pull-request check**.
+Plus a hands-free **guided tour** for demos (it drives the real app), the risk-based triage, the role-based **sign-off workflow** (Pen tester → Dev → Pen tester re-test → TISO → ITAO; false positives with TISO approval and ISO endorsement for Criticals; segregation of duties; suppression on re-scan), the dashboard, the assessment report and board summary (print to PDF), SARIF, CSV, the **drive scanner** CLI and the **GitHub pull-request check**.
 
 ## Run it
 

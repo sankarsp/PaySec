@@ -23,7 +23,7 @@ def _standalone_report(res, path, authorised_by, ref, board=False) -> str:
     comps = [c for p in res["projects"] for c in p.components]
     scan = NS(id="CLI", kind="sample" if "samplepay" in path.lower() else "path", target=path, checks=res["checks"],
               authorised_by=authorised_by, authorisation_ref=ref, created_at=datetime.now(timezone.utc),
-              summary={"project_order": [p.name for p in res["projects"]]}, sbom={"components": comps})
+              summary={"project_order": [p.name for p in res["projects"]], "engines": res.get("engines", {})}, sbom={"components": comps})
     app = NS(name=os.path.basename(os.path.normpath(path)) or path, tier="")
     supp = [{"title": f.title, "project": f.project, "file": f.file, "line": f.line, "reason": "Approved false positive"} for f in res["suppressed"]]
     return report.render_board(app, scan, findings) if board else report.render_report(app, scan, findings, supp, [])
@@ -55,6 +55,9 @@ def main(argv=None):
     pr.add_argument("--fail-on", default="high", choices=base.SEVERITIES)
     pr.add_argument("--sarif", default="paysec.sarif")
     pr.add_argument("--suppressions")
+
+    sub.add_parser("engines", help="Show which open-source engines are installed")
+    sub.add_parser("update-db", help="Download or refresh Trivy's vulnerability database (needs network)")
 
     w = sub.add_parser("worker", help="Run the sealed scan sandbox worker")
     w.add_argument("--dir", default=os.environ.get("PAYSEC_SANDBOX_DIR", "/sandbox"))
@@ -101,6 +104,8 @@ def main(argv=None):
             json.dump(sca.sbom(os.path.basename(os.path.normpath(a.path)), [c for p in res["projects"] for c in p.components]), open(a.sbom, "w"), indent=1)
         tot = {s: sum(p.counts()[s] for p in res["projects"]) for s in base.SEVERITIES}
         print(f"Done in {res['seconds']}s: {len(res['projects'])} projects · " + " · ".join(f"{v} {k}" for k, v in tot.items()))
+        for eng, st in res.get("engines", {}).items():
+            print(f"  {eng}: {st}")
         print(f"Report: {os.path.abspath(a.out)}")
 
     elif a.cmd == "pr-check":
@@ -113,6 +118,14 @@ def main(argv=None):
             print(f"::error file={f.file},line={max(1, f.line)},title=PaySec {f.severity}::{f.title}. {f.fix}")
         print(f"PaySec Review: {len(bad)} finding(s) at {a.fail_on} or above. SARIF written to {a.sarif}")
         sys.exit(1 if bad else 0)
+
+    elif a.cmd == "engines":
+        from .scanners import external
+        print(json.dumps(external.available(), indent=1))
+
+    elif a.cmd == "update-db":
+        from .scanners import external
+        print(external.trivy_update_db())
 
     elif a.cmd == "worker":
         from .runner import worker

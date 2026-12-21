@@ -10,6 +10,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+engines = ["semgrep>=1.190"]
 
 [project.scripts]
 paysec = "paysec.cli:main"
@@ -22,4 +23,4 @@ build-backend = "setuptools.build_meta"
 include = ["paysec*"]
 
 [tool.setuptools.package-data]
-paysec = ["scanners/*.json", "static/**/*"]
+paysec = ["scanners/*.json", "scanners/semgrep/*.yml", "static/**/*"]

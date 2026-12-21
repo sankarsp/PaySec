@@ -48,9 +48,12 @@ services:
     depends_on: [app]
     command: ["paysec", "worker", "--dir", "/sandbox"]
     network_mode: none
+    environment:
+      TMPDIR: /work   # private, disk-backed scratch: Trivy's DB copy and engine temp files
     volumes:
       - data:/data:ro
       - sandbox:/sandbox
+      - scratch:/work
       - ${PAYSEC_SCAN_SOURCE:-./scan}:/scan:ro
     read_only: true
     tmpfs: [/tmp]
@@ -71,7 +74,7 @@ services:
     volumes: ["./backups:/backups"]
     networks: [internal]
 
-volumes: {pgdata: {}, data: {}, sandbox: {}}
+volumes: {pgdata: {}, data: {}, sandbox: {}, scratch: {}}
 networks:
   internal: {internal: true}
   edge: {}

@@ -44,6 +44,7 @@ REPORT = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta nam
 {% if sample %}<p class="banner">SAMPLE — produced by scanning SamplePay, a deliberately vulnerable demo estate. No real client, system or data.</p>{% endif %}
 <h1>Security assessment report</h1>
 <p class="muted">Target: <span class="mono">{{ scan.target }}</span> · authorised by “{{ scan.authorised_by }}, {{ scan.authorisation_ref }}” · checks: {{ scan.checks|join(', ') }}{% if app.tier %} · {{ app.tier }}{% endif %}</p>
+{% if engines %}<p class="muted">Engines: PaySec rules{% for k, v in engines.items() %} · {{ {'semgrep':'Semgrep (data-flow)','trivy':'Trivy','gitleaks':'Gitleaks'}.get(k,k) }} {{ '✓' if v.startswith('ok') else '— ' ~ v }}{% endfor %}</p>{% endif %}
 
 <h2>1. Summary</h2>
 <div class="stats"><div><b>{{ projects|length }}</b>projects</div><div class="c"><b>{{ c.critical }}</b>critical</div><div class="h"><b>{{ c.high }}</b>high</div><div class="m"><b>{{ c.medium }}</b>medium</div><div class="l"><b>{{ c.low }}</b>low</div></div>
@@ -154,7 +155,7 @@ def _context(app, scan, findings, suppressed, events):
                 maxrisk=max([p.risk for p in projects] + [1]), rest=[f for f in live if f.severity in ("medium", "low")],
                 closed=sum(f.status == "closed" for f in live), new=sum(f.status == "new" for f in live),
                 in_progress=sum(f.status not in ("new", "closed") for f in live), events=evs,
-                sample=scan.kind == "sample", sbom_count=len(scan.sbom.get("components", [])) if scan.sbom else 0)
+                sample=scan.kind == "sample", engines=(scan.summary or {}).get("engines", {}), sbom_count=len(scan.sbom.get("components", [])) if scan.sbom else 0)
 
 
 def render_report(app, scan, findings, suppressed, events) -> str:

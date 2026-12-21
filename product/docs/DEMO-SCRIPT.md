@@ -1,5 +1,10 @@
 # PaySec Review: VP / CTO demo script (about 15 minutes)
 
+**Two ways to run it**
+
+- **Guided tour (hands-free):** on the sign-in page click **▶ Watch the guided tour**, or use **▶ Guided tour** at the top of any page. It runs the real app through the whole story below in 21 steps, about 5 minutes (8 minutes with **Slower** ticked). **Space** pauses, **← →** steps, **Esc** exits. Good for opening the meeting, or for sending to people who couldn't attend.
+- **Live, click by click:** follow the steps below. Better when the CTO wants to drive the questions.
+
 **Before the meeting (5 minutes, once):**
 
 1. On your laptop, run `start-demo.sh` (Mac/Linux) or `start-demo.bat` (Windows). It opens http://127.0.0.1:8080.
@@ -41,7 +46,8 @@ Everything runs on your laptop. No internet is needed during the demo.
 
 ## 6. One finding, explained in plain English (2 min)
 
-- **Findings** → open **GitHub workflow runs untrusted pull-request code with secrets**, or **S3 bucket open to the public**.
+- **Findings** → open **SQL injection (request data reaches a query)**. Point at **Found by Semgrep · data-flow · confirmed by PaySec rules**: "It traced the payment ID from the web request into the database query. That's proof, not a pattern match."
+- Then open **S3 bucket open to the public**.
 - Read out *What it means*, *Real impact*, *How to fix*. Note that secrets are masked in the code snippet.
 - Click **Confirm and report to TISO**.
 
@@ -85,6 +91,7 @@ Use the **Acting as** menu at the top right to switch people. On each step, open
 
 - **"Is this a replacement for a pen test?"** No. It's the automated layer plus the sign-off system of record. Manual pen testing findings can be tracked through the same workflow.
 - **"What does it scan?"** Code (Python, JavaScript/TypeScript, Java/Kotlin), passwords and keys, open-source libraries with known CVEs and an SBOM, Dockerfiles/Kubernetes/Terraform/cloud, GitHub workflows, Android/iOS settings, and live HTTPS/API configuration.
-- **"Where does vulnerability data come from?"** A bundled offline advisory list. Optionally the app can query OSV.dev for current advisories if outbound HTTPS is allowed.
+- **"How does this compare to Snyk, Checkmarx or Aikido?"** The scanning uses the same open-source engines many of those tools build on: Semgrep for data-flow code analysis, Trivy for libraries and infrastructure, Gitleaks for secrets. On top, PaySec adds payments-specific rules and the part those tools don't have: role-based sign-off with segregation of duties, ISO oversight of dismissals, and an audit-ready record. Open a finding and show the **Found by Semgrep · data-flow · confirmed by PaySec rules** line.
+- **"Where does vulnerability data come from?"** Trivy's advisory database, refreshed every 12 hours from a mirror the bank controls, plus a built-in offline list. It works fully air-gapped.
 - **"Does it phone home?"** No. No telemetry, and the licence is checked offline with a digital signature.
 - **"How do we get findings into our tools?"** Jira and ServiceNow tickets from any finding; every scan and sign-off event goes to Splunk or Sentinel.
