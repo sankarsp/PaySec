@@ -1,0 +1,1 @@
+import{j as e,F as t,a as o,c as r}from"./report-r6.js";function s(){return e.jsx(t,{findings:o,opts:{cover:!0,sample:!0}})}document.body.className="report-body";r(document.getElementById("root")).render(e.jsx(s,{}));

@@ -1,0 +1,50 @@
+# PaySec Review
+
+PaySec Review is a payments security review platform by SP Sankar. This repository holds the live website demo and sample reports published at https://paymentconsultant.top/pen-test/.
+
+## What's here
+
+```
+site/pen-test/
+  index.html                  Interactive demo: scan, findings, role-based sign-off, guided tour
+  sample-report.html          Sample assessment report (fictional client)
+  security.html               Security & trust page
+  trial.html                  30-day trial request page
+  assets/
+    main-r15.js               Demo app (React, compiled)
+    main-CSoD9xGc.css         Demo styles
+    report-r6.js              Report renderer and shared React runtime (compiled)
+    report-r6.css             Report styles (desktop, phone and print/PDF)
+    report-page-r6.js         Loads the sample report
+    roles-r5.js               "Roles & sign-off" section of the sample report
+  product/
+    sample-drive-report.html  Sample report from the drive scanner
+    product.css               Styles for the product section and drive report
+```
+
+The `.js` files are compiled bundles. The original React source was not kept, so changes so far have been made directly in these files.
+
+## Sign-off workflow in the demo
+
+Each finding moves through role-based steps, and one person can't sign two steps of the same finding.
+
+- **Real issue:** Pen tester identifies → Dev fixes → Pen tester re-tests → TISO approves → ITAO closes. A failed re-test goes back to Dev.
+- **False positive:** Pen tester proposes it with evidence → TISO approves or rejects. A Critical also needs the ISO (second line) to endorse the dismissal. The ISO can challenge any dismissal, which sends it back to the TISO.
+- **Suppression:** an approved false positive isn't raised again on the next scan while its code is unchanged. It comes back automatically if the code changes.
+- Dismissed findings stay on the record. Reports show "raised / dismissed / confirmed" counts and a "Dismissed as false positives" table with Pen tester, TISO and ISO review.
+
+## Deploying
+
+Upload the contents of `site/pen-test/` to `public_html/pen-test/` on the hosting account (cPanel File Manager or FTP). When a script or stylesheet changes, save it under a new version name (for example `main-r16.js`) and update the reference in the HTML, so browsers don't keep showing a cached copy.
+
+Not included: the demo video and product sheet in `media/`, which were not in the export.
+
+## Change log
+
+**2026-12-20**
+- Fixed the risk matrix overlapping "Detailed findings" (screen and PDF); report layout now works on phones and tablets.
+- Heat map labels in dark blue for readability.
+- Added the false-positive flow: Pen tester proposal form with evidence, TISO approve/reject, ISO endorsement for Criticals, ISO challenge, suppression on re-scan.
+- Added ISO to the role menu, the workflow diagram, the reports and the segregation-of-duties table.
+- Guided tour now shows the false-positive steps (about 70 seconds).
+- Sample drive report: added "Dismissed as false positives" and "Suppressed on this scan" sections, and phone-friendly tables.

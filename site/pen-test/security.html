@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security &amp; trust — PaySec Review · SP Sankar</title>
+<meta name="description" content="How PaySec Review protects your code and findings, how the product itself is tested, and what is still planned.">
+<link rel="icon" href="https://paymentconsultant.top/wp-content/uploads/2026/11/site-icon-gold-circle-shine-300x300.png" sizes="any">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+:root{--navy:#14233b;--ink:#1d2939;--muted:#5b6b80;--line:#e3e8f0;--accent:#1e3a5f;--gold:#c9a227;--ok:#047857;--okbg:#ecfdf3;--warn:#b45309;--warnbg:#fff4e5}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif;color:var(--ink);line-height:1.6;background:#fff}
+a{color:var(--accent)}.wrap{max-width:980px;margin:0 auto;padding:0 22px}
+.top{border-bottom:1px solid var(--line)}.top .wrap{display:flex;justify-content:space-between;align-items:center;padding-block:14px}
+.brand{font-weight:700;color:var(--navy);text-decoration:none}.brand span{display:block;font-weight:500;font-size:12px;color:var(--muted)}
+.btn{display:inline-block;background:var(--navy);color:#fff;text-decoration:none;font-weight:600;padding:10px 18px;border-radius:999px;font-size:14px}
+.btn.ghost{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+.hero{padding:44px 0 18px}.eyebrow{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:600}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.15;margin:8px 0 12px;color:var(--navy)}h2{font-size:22px;margin:38px 0 10px;color:var(--navy)}
+.lead{font-size:17px;color:var(--muted);max-width:760px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:14px}
+.card{border:1px solid var(--line);border-radius:12px;padding:16px 18px}.card h3{margin:0 0 6px;font-size:16px;color:var(--navy)}.card p{margin:0;font-size:14px;color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px;white-space:nowrap}.ok{background:var(--okbg);color:var(--ok)}.plan{background:var(--warnbg);color:var(--warn)}
+.note{background:#f6f8fb;border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-top:14px;font-size:14px}
+.cta{background:var(--navy);color:#fff;margin-top:48px;padding:40px 0}.cta h2{color:#fff;margin-top:0}.cta p{color:#d5dbe5}.cta .btn{background:#fff;color:var(--navy)}
+footer{font-size:13px;color:var(--muted);padding:22px 0}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="https://paymentconsultant.top/">SP Sankar<span>Payment · Product · Program</span></a>
+  <a class="btn" href="https://calendly.com/sankarsp/15-minute-meeting" target="_blank" rel="noopener">Book a 15-min call</a>
+</div></header>
+
+<main class="wrap">
+<section class="hero">
+  <span class="eyebrow">PaySec Review · Security &amp; trust</span>
+  <h1>A security tool has to be secure itself.</h1>
+  <p class="lead">PaySec Review holds your source code and your list of weaknesses, so it has to be secure itself.
+    This page sets out how it protects that information, how the product has been tested, and what is still planned.
+    Last updated 20 December 2026, version 1.2.</p>
+</section>
+
+<h2>Your code and findings stay with you</h2>
+<div class="grid">
+  <div class="card"><h3>Self-hosted</h3><p>PaySec Review runs on your own servers or cloud account. Your code, findings and reports never pass through our systems.</p></div>
+  <div class="card"><h3>No phoning home</h3><p>The licence is checked offline. The update check is off unless you switch it on, and it never installs anything by itself.</p></div>
+  <div class="card"><h3>Secrets never stored</h3><p>When a password or API key is found in code, the value is masked. Reports show where it is, not what it is.</p></div>
+  <div class="card"><h3>Code stays on the laptop</h3><p>The drive scanner checks projects on the computer where they sit. It sends back only the findings and the software bill of materials (SBOM, the list of components).</p></div>
+</div>
+
+<h2>Built-in controls</h2>
+<div class="grid">
+  <div class="card"><h3>Single sign-on</h3><p>Sign in with your company account (OpenID Connect: Microsoft Entra ID, Okta and others). Review roles come from your own groups.</p></div>
+  <div class="card"><h3>Segregation of duties</h3><p>A finding is found, fixed, re-tested, approved and signed off by different people. Administrators manage accounts only and cannot sign off findings.</p></div>
+  <div class="card"><h3>Need-to-know access</h3><p>Testers and developers see only their own projects. Security officers (TISO) and application owners (ITAO) see everything, for oversight.</p></div>
+  <div class="card"><h3>Tamper-evident audit trail</h3><p>Every sign-in, change and sign-off is recorded in a signed chain and streamed, as it happens, to your SIEM (Splunk, Microsoft Sentinel or any HTTPS collector). An off-site copy means removed or edited entries are detected.</p></div>
+  <div class="card"><h3>Sealed scan sandbox</h3><p>Code under review is treated as hostile. Every code scan runs in its own fresh container with no network, no database, no secrets and no access to stored data. Settings hidden inside a repository cannot switch checks off.</p></div>
+  <div class="card"><h3>Live testing only with permission</h3><p>Live tests only run on a target whose owner has proved control of it and whose written authorisation a TISO has recorded. During the test, traffic can reach only the addresses the TISO approved; internal networks stay off-limits unless you allow them.</p></div>
+</div>
+
+<h2>Built for production</h2>
+<div class="grid">
+  <div class="card"><h3>Fits your tools</h3><p>High-risk findings open tickets in Jira or ServiceNow automatically and stay in step with every sign-off, so developers work where they already work.</p></div>
+  <div class="card"><h3>Runs like a bank system</h3><p>PostgreSQL, separate web, scan worker and sandbox services, health checks and Prometheus metrics for your monitoring.</p></div>
+  <div class="card"><h3>Backups you can restore</h3><p>One command backs up the database and files; restore checks the audit trail is intact before you rely on it. The same backup moves a trial onto PostgreSQL.</p></div>
+  <div class="card"><h3>A view for the board</h3><p>A security dashboard shows open risk by application, overdue fixes against target, time to fix and risk acceptances about to expire, plus a one-page board summary.</p></div>
+</div>
+
+<h2>How the product itself is tested</h2>
+<table>
+  <thead><tr><th>Check</th><th>What it involves</th><th>Status</th></tr></thead>
+  <tbody>
+    <tr><td><strong>White-box security review</strong></td><td>The full code base was attacked as an outside user, a low-privilege user, a malicious repository, a malicious identity provider and a malicious upload. Every issue was fixed, then re-tested by the reviewer.</td><td><span class="pill ok">Done · Dec 2026</span></td></tr>
+    <tr><td><strong>Regression tests</strong></td><td>Every fixed issue has an automated test that must pass before each release (140 tests in version 1.2.1, run on both SQLite and PostgreSQL; version 1.2.1 was also installed with Docker and used end to end).</td><td><span class="pill ok">Every release</span></td></tr>
+    <tr><td><strong>Self-scan and static analysis</strong></td><td>PaySec Review scans its own code, and Bandit checks it too.</td><td><span class="pill ok">Every release</span></td></tr>
+    <tr><td><strong>Dependency and licence audit</strong></td><td>Known vulnerabilities and open-source licences are checked in the application and the bundled scanners.</td><td><span class="pill ok">Every release</span></td></tr>
+    <tr><td><strong>Independent penetration test</strong></td><td>An accredited external firm tests the product against OWASP ASVS Level 2. Customers can see the summary under NDA.</td><td><span class="pill plan">Planned</span></td></tr>
+  </tbody>
+</table>
+<div class="note">We are open about this. The independent test is not done yet. Until it is, we give customers the internal assessment, the list of what was found and fixed, and the known limitations, under NDA.</div>
+
+<h2>Standards it maps to</h2>
+<p>Findings and controls map to <strong>OWASP ASVS</strong>, the <strong>OWASP API Security Top 10</strong>,
+  <strong>OWASP MASVS</strong> (mobile, automated static checks plus hands-on device testing), <strong>PCI DSS</strong>,
+  <strong>CWE</strong> and <strong>NIST SSDF</strong>. Its bundled open-source scanners are used under licences that allow commercial use.</p>
+
+<h2>Updates and reporting a problem</h2>
+<div class="grid">
+  <div class="card"><h3>Updates</h3><p>Versioned releases with release notes, a software bill of materials (SBOM) and a dependency audit. Security fixes are flagged and announced to licensed customers.</p></div>
+  <div class="card"><h3>Found a security issue?</h3><p>Please tell us privately through the <a href="https://paymentconsultant.top/#contact">contact form</a>. We reply within 2 business days and agree a disclosure date with you.</p></div>
+</div>
+</main>
+
+<section class="cta"><div class="wrap">
+  <h2>Need this for your vendor-risk review?</h2>
+  <p>We can share the security assessment, architecture and data-flow notes and the licence review under NDA, and walk your team through them.</p>
+  <a class="btn" href="https://calendly.com/sankarsp/15-minute-meeting" target="_blank" rel="noopener">Book a 15-min call</a> &nbsp; <a class="btn" href="trial.html">Request a 30-day trial</a>
+  &nbsp; <a class="btn ghost" href="/pen-test/">Back to the PaySec Review demo</a>
+</div></section>
+<footer class="wrap">© 2026 SP Sankar · Payment · Product · Program</footer>
+</body>
+</html>
