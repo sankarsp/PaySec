@@ -37,7 +37,7 @@ Each finding moves through role-based steps, and one person can't sign two steps
 
 Upload the contents of `site/pen-test/` to `public_html/pen-test/` on the hosting account (cPanel File Manager or FTP). When a script or stylesheet changes, save it under a new version name (for example `main-r16.js`) and update the reference in the HTML, so browsers don't keep showing a cached copy.
 
-Not included: the demo video and product sheet in `media/`, which were not in the export.
+Missing: the demo page links to `media/paysec-review-demo.mp4` and `media/PaySec-Review-product-sheet.pdf`, but the `media/` folder on the server is empty, so those links are broken until the files are uploaded.
 
 ## Change log
 
