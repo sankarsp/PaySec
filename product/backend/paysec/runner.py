@@ -1,0 +1,202 @@
+"""Runs scans, either in-process (laptop demo) or through the sealed scan sandbox.
+
+Sandbox mode (PAYSEC_SANDBOX_DIR set): the API writes a job file; the `paysec worker` container,
+which has no network and read-only access to code, runs the scan and writes results back.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import threading
+import time
+import traceback
+import zipfile
+from pathlib import Path
+
+from . import db as D
+from . import engine, integrations, sample
+from .scanners import sca, web
+from .scanners.base import Finding as RawFinding
+
+SANDBOX = os.environ.get("PAYSEC_SANDBOX_DIR", "")
+SCAN_ROOTS = [r for r in os.environ.get("PAYSEC_SCAN_ROOTS", "").split(",") if r]
+MAX_UPLOAD = int(os.environ.get("PAYSEC_MAX_UPLOAD_MB", "500")) * 1024 * 1024
+
+
+def check_path_allowed(path: str):
+    real = os.path.realpath(os.path.expanduser(path))
+    if SCAN_ROOTS and not any(real == os.path.realpath(r) or real.startswith(os.path.realpath(r) + os.sep) for r in SCAN_ROOTS):
+        raise ValueError(f"Scanning is limited to: {', '.join(SCAN_ROOTS)}")
+    if not os.path.isdir(real):
+        raise ValueError(f"Folder not found on the server: {path}")
+    return real
+
+
+def safe_extract(zip_path: str, dest: str):
+    total = 0
+    with zipfile.ZipFile(zip_path) as z:
+        for m in z.infolist():
+            total += m.file_size
+            if total > MAX_UPLOAD * 4:
+                raise ValueError("Archive expands too large")
+            target = os.path.realpath(os.path.join(dest, m.filename))
+            if not target.startswith(os.path.realpath(dest) + os.sep) and target != os.path.realpath(dest):
+                raise ValueError("Archive contains unsafe paths")
+            if m.external_attr >> 16 & 0o170000 == 0o120000:
+                continue  # skip symlinks
+        z.extractall(dest)
+
+
+def clone_repo(url: str, dest: str) -> str:
+    """Shallow-clone a Git repository (HTTPS). Private repos use PAYSEC_GIT_TOKEN, never stored with the scan."""
+    import subprocess
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    if u.scheme != "https" or not u.hostname:
+        raise ValueError("Use an https:// Git URL")
+    allowed = [h for h in os.environ.get("PAYSEC_GIT_HOSTS", "github.com,gitlab.com,dev.azure.com,bitbucket.org").split(",") if h]
+    if not any(u.hostname == h or u.hostname.endswith("." + h) for h in allowed):
+        raise ValueError(f"Git host not allowed. Allowed: {', '.join(allowed)} (set PAYSEC_GIT_HOSTS)")
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    args = ["git", "-c", "core.symlinks=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"]
+    tok = os.environ.get("PAYSEC_GIT_TOKEN")
+    if tok:
+        args += ["-c", f"http.extraHeader=Authorization: Basic {__import__('base64').b64encode(('x-access-token:' + tok).encode()).decode()}"]
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    r = subprocess.run(args + ["clone", "--depth", "1", "--no-tags", "--", url, dest], env=env, capture_output=True, text=True, timeout=600)
+    if r.returncode != 0:
+        raise ValueError("git clone failed: " + (r.stderr or "").strip().splitlines()[-1][:200] if r.stderr else "git clone failed")
+    return dest
+
+
+def _suppressions(db, app_id):
+    return {s.fingerprint: s.code_hash for s in db.query(D.Suppression).filter_by(application_id=app_id, active=True)}
+
+
+def _ingest(db, scan: D.Scan, projects: list[dict], suppressed: list[dict], seconds: float):
+    supp_meta = {s.fingerprint: s.reason for s in db.query(D.Suppression).filter_by(application_id=scan.application_id, active=True)}
+    comps_all = []
+    order = []
+    for p in projects:
+        order.append(p["name"])
+        comps_all += p.get("components", [])
+        for f in p["findings"]:
+            db.add(D.Finding(scan_id=scan.id, application_id=scan.application_id, **{k: f[k] for k in (
+                "project", "rule_id", "area", "severity", "title", "file", "line", "snippet", "fix", "meaning", "impact",
+                "cwe", "fingerprint", "code_hash", "extra")}))
+    counts = {s: 0 for s in ("critical", "high", "medium", "low")}
+    for p in projects:
+        for f in p["findings"]:
+            counts[f["severity"]] += 1
+    scan.summary = {"counts": counts, "projects": [{"name": p["name"], "types": p["types"], "files": p["files_scanned"]} for p in projects],
+                    "project_order": order, "seconds": seconds,
+                    "suppressed": [{"title": f["title"], "project": f["project"], "file": f["file"], "line": f["line"],
+                                    "reason": supp_meta.get(f["fingerprint"], "Approved false positive")} for f in suppressed]}
+    if comps_all:
+        scan.sbom = sca.sbom(scan.application.name, comps_all)
+    scan.status, scan.progress, scan.finished_at = "done", "Finished", D.now()
+    db.commit()
+    integrations.emit("scan_finished", {"scan_id": scan.id, "application": scan.application.name, **counts})
+
+
+def _ser_projects(result):
+    return [{"name": p.name, "types": p.types, "files_scanned": p.files_scanned, "components": p.components,
+             "findings": [f.to_dict() for f in p.findings]} for p in result["projects"]], [f.to_dict() for f in result["suppressed"]]
+
+
+def run_scan(scan_id: int):
+    db = D.SessionLocal()
+    scan = db.get(D.Scan, scan_id)
+    try:
+        scan.status = "running"
+        db.commit()
+        if scan.kind == "url":
+            fs = web.scan_url(scan.target)
+            projects = [{"name": scan.target, "types": ["Live URL"], "files_scanned": 0, "components": [], "findings": [f.to_dict() for f in fs]}]
+            _ingest(db, scan, projects, [], 0)
+            return
+        path = scan.target
+        if scan.kind == "upload":
+            path = os.path.join(D.DATA_DIR, "uploads", str(scan.id), "src")
+        elif scan.kind == "git":
+            path = clone_repo(scan.target, os.path.join(D.DATA_DIR, "uploads", str(scan.id), "src"))
+        elif scan.kind == "sample":
+            path = str(sample.create(os.path.join(D.DATA_DIR, "samplepay")))
+        supp = _suppressions(db, scan.application_id)
+        if SANDBOX and scan.kind != "url":
+            job = {"id": scan.id, "path": path, "checks": scan.checks, "suppressions": supp}
+            Path(SANDBOX, "pending").mkdir(parents=True, exist_ok=True)
+            Path(SANDBOX, "pending", f"{scan.id}.json").write_text(json.dumps(job))
+            scan.progress = "Queued in the scan sandbox"
+            db.commit()
+            return  # results picked up by poll_sandbox()
+
+        def prog(i, n, name):
+            scan.progress = f"Scanning {name} ({i + 1} of {n})"
+            db.commit()
+        res = engine.scan_path(path, scan.checks, supp, prog)
+        projects, suppressed = _ser_projects(res)
+        _ingest(db, scan, projects, suppressed, res["seconds"])
+    except Exception as e:
+        db.rollback()
+        scan = db.get(D.Scan, scan_id)
+        scan.status, scan.error = "failed", f"{type(e).__name__}: {e}"
+        db.commit()
+        traceback.print_exc()
+    finally:
+        db.close()
+
+
+def start(scan_id: int):
+    threading.Thread(target=run_scan, args=(scan_id,), daemon=True).start()
+
+
+def poll_sandbox():
+    """API side: ingest results written by the sandbox worker."""
+    if not SANDBOX:
+        return
+    def loop():
+        done = Path(SANDBOX, "done")
+        done.mkdir(parents=True, exist_ok=True)
+        while True:
+            for f in done.glob("*.json"):
+                db = D.SessionLocal()
+                try:
+                    r = json.loads(f.read_text())
+                    scan = db.get(D.Scan, r["id"])
+                    if scan and scan.status == "running":
+                        if r.get("error"):
+                            scan.status, scan.error = "failed", r["error"]
+                            db.commit()
+                        else:
+                            _ingest(db, scan, r["projects"], r["suppressed"], r["seconds"])
+                    f.unlink()
+                except Exception:
+                    traceback.print_exc()
+                finally:
+                    db.close()
+            time.sleep(2)
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def worker(sandbox_dir: str):
+    """Sandbox side: runs with no network. Reads pending jobs, writes results."""
+    pend, done = Path(sandbox_dir, "pending"), Path(sandbox_dir, "done")
+    pend.mkdir(parents=True, exist_ok=True)
+    done.mkdir(parents=True, exist_ok=True)
+    print(f"PaySec scan sandbox watching {pend}", flush=True)
+    while True:
+        for jf in sorted(pend.glob("*.json")):
+            job = json.loads(jf.read_text())
+            jf.unlink()
+            try:
+                res = engine.scan_path(job["path"], job["checks"], job["suppressions"])
+                projects, suppressed = _ser_projects(res)
+                out = {"id": job["id"], "projects": projects, "suppressed": suppressed, "seconds": res["seconds"]}
+            except Exception as e:
+                out = {"id": job["id"], "error": f"{type(e).__name__}: {e}"}
+            tmp = done / f".{job['id']}.tmp"
+            tmp.write_text(json.dumps(out))
+            tmp.rename(done / f"{job['id']}.json")
+        time.sleep(1)

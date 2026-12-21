@@ -1,0 +1,159 @@
+"""Scan orchestration: find projects in a drive/folder, run every check, apply suppressions."""
+from __future__ import annotations
+
+import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .scanners import base, rules, sca
+from .scanners.base import Finding, SEV_WEIGHT
+
+CHECKS = {
+    "code": ("SAST", rules.SAST),
+    "passwords": ("Passwords", rules.SECRETS),
+    "infra": ("IaC", rules.IAC),
+    "github": ("GitHub", rules.GITHUB),
+    "mobile": ("Mobile", rules.MOBILE),
+}
+ALL_CHECKS = list(CHECKS) + ["third_party"]
+
+PROJECT_MARKERS = {
+    ".git": "Git repository", "package.json": "Node.js", "requirements.txt": "Python", "pyproject.toml": "Python",
+    "pom.xml": "Java (Maven)", "build.gradle": "Java/Kotlin (Gradle)", "go.mod": "Go", "Dockerfile": "Container",
+    "main.tf": "Terraform", "AndroidManifest.xml": "Mobile (Android)", "Info.plist": "Mobile (iOS)", "Podfile": "Mobile (iOS)",
+}
+
+
+@dataclass
+class ProjectResult:
+    name: str
+    path: str
+    types: list[str]
+    findings: list[Finding] = field(default_factory=list)
+    components: list[dict] = field(default_factory=list)
+    files_scanned: int = 0
+
+    @property
+    def risk(self) -> int:
+        return sum(SEV_WEIGHT[f.severity] for f in self.findings)
+
+    def counts(self) -> dict:
+        c = {s: 0 for s in base.SEVERITIES}
+        for f in self.findings:
+            c[f.severity] += 1
+        return c
+
+
+def _types_for(d: Path) -> list[str]:
+    t = []
+    for marker, label in PROJECT_MARKERS.items():
+        if (d / marker).exists() and label not in t:
+            t.append(label)
+    # mobile markers are usually nested
+    for sub in ("app/src/main/AndroidManifest.xml", "android/app/src/main/AndroidManifest.xml"):
+        if (d / sub).exists() and "Mobile (Android)" not in t:
+            t.append("Mobile (Android)")
+    if any(d.glob("ios/*/Info.plist")) and "Mobile (iOS)" not in t:
+        t.append("Mobile (iOS)")
+    return t
+
+
+def discover_projects(root: Path, max_depth: int = 3) -> list[tuple[str, Path, list[str]]]:
+    """A folder is a project if it has a project marker. Nested projects inside a project are scanned with it."""
+    root = root.resolve()
+    if _types_for(root):
+        return [(root.name or str(root), root, _types_for(root))]
+    found = []
+
+    def walk(d: Path, depth: int):
+        if depth > max_depth:
+            return
+        try:
+            subs = sorted(p for p in d.iterdir() if p.is_dir() and p.name not in base.SKIP_DIRS and not p.name.startswith("."))
+        except OSError:
+            return
+        for s in subs:
+            t = _types_for(s)
+            if t:
+                found.append((s.name, s, t))
+            else:
+                walk(s, depth + 1)
+
+    walk(root, 1)
+    if not found:  # loose files: treat the folder itself as one project
+        found = [(root.name or str(root), root, ["Folder"])]
+    return found
+
+
+def scan_project(name: str, path: Path, types: list[str], checks: list[str]) -> ProjectResult:
+    files = list(base.walk_files(path))
+    pr = ProjectResult(name, str(path), types, files_scanned=len(files))
+    for key in checks:
+        if key in CHECKS:
+            pr.findings += base.run_rules(CHECKS[key][1], path, name, files)
+    if "third_party" in checks:
+        manifest_files = [p for p in files if p.name in ("package.json", "package-lock.json", "pom.xml", "build.gradle", "build.gradle.kts", "go.mod")
+                          or p.name.startswith("requirements")]
+        f, comps = sca.scan(path, name, manifest_files)
+        pr.findings += f
+        pr.components = comps
+    # de-duplicate: same rule on same file+line
+    seen, uniq = set(), []
+    for f in pr.findings:
+        k = (f.rule_id, f.file, f.line)
+        if k not in seen:
+            seen.add(k)
+            uniq.append(f)
+    order = {s: i for i, s in enumerate(base.SEVERITIES)}
+    pr.findings = sorted(uniq, key=lambda f: (order[f.severity], f.area, f.file, f.line))
+    return pr
+
+
+def apply_suppressions(projects: list[ProjectResult], suppressions: dict[str, str]):
+    """suppressions: fingerprint -> code_hash at approval time.
+    A finding stays suppressed only while its code is unchanged; fingerprints include the
+    normalised code line, so a code change produces a new fingerprint and the finding comes back."""
+    suppressed = []
+    for p in projects:
+        keep = []
+        for f in p.findings:
+            if f.fingerprint in suppressions and suppressions[f.fingerprint] == f.code_hash:
+                suppressed.append(f)
+            else:
+                keep.append(f)
+        p.findings = keep
+    return suppressed
+
+
+def scan_path(path: str, checks: list[str] | None = None, suppressions: dict | None = None, progress=None) -> dict:
+    checks = checks or ALL_CHECKS
+    root = Path(os.path.expanduser(path))
+    if not root.exists():
+        raise FileNotFoundError(f"Path not found: {path}")
+    t0 = time.time()
+    projects = []
+    found = discover_projects(root)
+    for i, (name, p, types) in enumerate(found):
+        if progress:
+            progress(i, len(found), name)
+        projects.append(scan_project(name, p, types, checks))
+    suppressed = apply_suppressions(projects, suppressions or {})
+    projects.sort(key=lambda p: -p.risk)
+    return {"root": str(root), "checks": checks, "projects": projects, "suppressed": suppressed,
+            "seconds": round(time.time() - t0, 2)}
+
+
+def to_sarif(result: dict) -> dict:
+    lvl = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
+    rules_seen, results = {}, []
+    for p in result["projects"]:
+        for f in p.findings:
+            rules_seen.setdefault(f.rule_id, {"id": f.rule_id, "name": f.title, "shortDescription": {"text": f.title},
+                                              "help": {"text": f.fix}, "properties": {"security-severity": {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "2.0"}[f.severity], "tags": [f.area, f.cwe] if f.cwe else [f.area]}})
+            uri = f.file if p.path == result["root"] else os.path.relpath(os.path.join(p.path, f.file), result["root"])
+            results.append({"ruleId": f.rule_id, "level": lvl[f.severity], "message": {"text": f"{f.title}. {f.fix}"},
+                            "partialFingerprints": {"paysec/v1": f.fingerprint},
+                            "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri.replace(os.sep, "/")}, "region": {"startLine": max(1, f.line)}}}]})
+    return {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
+            "runs": [{"tool": {"driver": {"name": "PaySec Review", "informationUri": "https://paymentconsultant.top/pen-test/", "rules": list(rules_seen.values())}}, "results": results}]}

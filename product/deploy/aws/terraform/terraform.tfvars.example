@@ -1,0 +1,17 @@
+region              = "us-east-1"
+vpc_id              = "vpc-0123456789abcdef0"
+private_subnet_ids  = ["subnet-aaaa1111", "subnet-bbbb2222"]
+allowed_cidrs       = ["10.0.0.0/8"]
+acm_certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/00000000-0000-0000-0000-000000000000"
+db_multi_az         = true
+demo_mode           = false
+
+# Optional: SSO, connectors, Git access (stored in Secrets Manager, not in state outputs)
+# extra_env = {
+#   PAYSEC_OIDC_ISSUER        = "https://login.microsoftonline.com/<tenant>/v2.0"
+#   PAYSEC_OIDC_CLIENT_ID     = "..."
+#   PAYSEC_OIDC_CLIENT_SECRET = "..."
+#   PAYSEC_OIDC_REDIRECT_URI  = "https://paysec.bank.internal/api/auth/oidc/callback"
+#   PAYSEC_GIT_TOKEN          = "..."
+#   PAYSEC_GIT_HOSTS          = "github.com"
+# }

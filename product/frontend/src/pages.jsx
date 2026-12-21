@@ -1,0 +1,380 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { PieChart, Pie, Cell, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, LineChart, Line, CartesianGrid } from "recharts";
+import { api, SEVS, SEV_COL, ROLE_LABEL, CHECK_LABEL, ACTION_UI, fmt } from "./api.js";
+
+const Sev = ({ s }) => <span className={"sev " + s}>{s}</span>;
+const Status = ({ f }) => <span className={"pill " + f.status}>{f.status_label}</span>;
+const Loading = () => <div className="card muted">Loading…</div>;
+const useLoad = (fn, deps = []) => {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState("");
+  const reload = () => fn().then(setD).catch((e) => setErr(e.message));
+  useEffect(() => { reload(); }, deps); // eslint-disable-line
+  return [d, reload, err];
+};
+
+/* ------------------------------ Dashboard ------------------------------ */
+export function Dashboard({ go }) {
+  const [d] = useLoad(() => api("/dashboard"));
+  if (!d) return <Loading />;
+  const lic = d.licence;
+  const sevData = SEVS.map((s) => ({ name: s, value: d.severity[s] })).filter((x) => x.value);
+  const total = sevData.reduce((a, b) => a + b.value, 0);
+  const st = d.status;
+  const funnel = [
+    { step: "Awaiting review", n: st.new }, { step: "With Dev", n: st.reported }, { step: "Re-test", n: st.fixed },
+    { step: "TISO", n: st.retest_passed }, { step: "ITAO", n: st.tiso_approved }, { step: "Closed", n: st.closed },
+    { step: "FP review", n: st.fp_proposed + st.fp_tiso_approved }, { step: "Dismissed", n: st.dismissed },
+  ];
+  if (!d.latest_scans.length)
+    return (<div className="card" style={{ textAlign: "center", padding: 40 }}>
+      <h2>No scans yet</h2><p className="muted">Start with the built-in SamplePay app to see the whole flow in about a minute.</p>
+      <button className="btn gold" onClick={() => go("scan")}>Run your first scan</button></div>);
+  return (<>
+    {lic.state !== "active" && <div className={"banner" + (lic.state === "expired" ? " red" : "")}>{lic.message}</div>}
+    <div className="grid g4" style={{ marginBottom: 14 }}>
+      <div className="card kpi crit"><b>{d.severity.critical}</b><span>Critical open or in progress</span></div>
+      <div className="card kpi high"><b>{d.severity.high}</b><span>High</span></div>
+      <div className="card kpi"><b>{d.open}</b><span>Open in sign-off workflow</span></div>
+      <div className="card kpi ok"><b>{d.closed}</b><span>Fixed, re-tested and signed off</span></div>
+    </div>
+    <div className="grid g3" style={{ marginBottom: 14 }}>
+      <div className="card"><h3>Confirmed findings by severity</h3><div className="sub">{d.raised} raised · {d.dismissed} dismissed as false positives</div>
+        <ResponsiveContainer width="100%" height={210}><PieChart>
+          <Pie data={sevData} dataKey="value" nameKey="name" innerRadius={55} outerRadius={85} paddingAngle={2}
+            onClick={(x) => go("findings", "severity=" + x.name)} cursor="pointer">
+            {sevData.map((x) => <Cell key={x.name} fill={SEV_COL[x.name]} />)}
+          </Pie><Tooltip /><Legend />
+          <text x="50%" y="45%" textAnchor="middle" dominantBaseline="middle" style={{ fontSize: 26, fontWeight: 800, fill: "#1b2a41" }}>{total}</text>
+        </PieChart></ResponsiveContainer></div>
+      <div className="card" style={{ gridColumn: "span 2" }}><h3>Where the risk is</h3><div className="sub">Findings by area, stacked by severity</div>
+        <ResponsiveContainer width="100%" height={210}><BarChart data={d.areas} layout="vertical" margin={{ left: 20 }}>
+          <XAxis type="number" allowDecimals={false} /><YAxis type="category" dataKey="area" width={90} /><Tooltip /><Legend />
+          {SEVS.map((s) => <Bar key={s} dataKey={s} stackId="a" fill={SEV_COL[s]} onClick={(x) => go("findings", "area=" + x.area)} cursor="pointer" />)}
+        </BarChart></ResponsiveContainer></div>
+    </div>
+    <div className="grid g2" style={{ marginBottom: 14 }}>
+      <div className="card"><h3>Projects ranked by risk</h3><div className="sub">Risk = 10 × critical + 5 × high + 2 × medium + 1 × low</div>
+        <table><thead><tr><th>Project</th><th>Risk</th><th>Crit</th><th>High</th><th>Med</th><th>Low</th></tr></thead><tbody>
+          {d.projects.map((p) => (<tr key={p.project}><td><b>{p.project}</b></td><td>{p.risk}</td><td>{p.critical}</td><td>{p.high}</td><td>{p.medium}</td><td>{p.low}</td></tr>))}
+        </tbody></table></div>
+      <div className="card"><h3>Sign-off pipeline</h3><div className="sub">Pen tester → Dev → Re-test → TISO → ITAO</div>
+        <ResponsiveContainer width="100%" height={230}><BarChart data={funnel}>
+          <XAxis dataKey="step" tick={{ fontSize: 11 }} interval={0} angle={-20} textAnchor="end" height={50} /><YAxis allowDecimals={false} /><Tooltip />
+          <Bar dataKey="n" name="Findings" fill="#c9a227" radius={[4, 4, 0, 0]} />
+        </BarChart></ResponsiveContainer></div>
+    </div>
+    {d.trend.length > 1 && <div className="card" style={{ marginBottom: 14 }}><h3>Trend across scans</h3>
+      <ResponsiveContainer width="100%" height={220}><LineChart data={d.trend.map((t) => ({ ...t, name: `#${t.scan}` }))}>
+        <CartesianGrid stroke="#eef2f8" /><XAxis dataKey="name" /><YAxis allowDecimals={false} /><Tooltip /><Legend />
+        {SEVS.map((s) => <Line key={s} type="monotone" dataKey={s} stroke={SEV_COL[s]} strokeWidth={2} />)}
+      </LineChart></ResponsiveContainer></div>}
+    <div className="card"><h3>Latest scans</h3><table><thead><tr><th>Scan</th><th>Application</th><th>Target</th><th>Authorised by</th><th>Finished</th><th></th></tr></thead><tbody>
+      {d.latest_scans.map((s) => (<tr key={s.id}><td>#{s.id}</td><td>{s.application}</td><td className="mono">{s.target}</td><td>{s.authorised_by} · {s.authorisation_ref}</td><td>{fmt(s.finished_at)}</td>
+        <td><button className="btn sm ghost" onClick={() => go("findings", "scan_id=" + s.id)}>Findings</button></td></tr>))}
+    </tbody></table></div>
+  </>);
+}
+
+/* ------------------------------ Applications + triage ------------------------------ */
+export function Applications({ me, go, say }) {
+  const [apps, reload] = useLoad(() => api("/applications"));
+  const [qs] = useLoad(() => api("/triage/questions"));
+  const [form, setForm] = useState(null);
+  const [err, setErr] = useState("");
+  const save = async () => {
+    setErr("");
+    try { await api("/applications", { method: "POST", body: form }); setForm(null); reload(); say("Application added"); } catch (e) { setErr(e.message); }
+  };
+  const canAdd = me.roles.some((r) => ["admin", "pentester", "tiso", "itao"].includes(r));
+  if (!apps) return <Loading />;
+  return (<>
+    <div className="row" style={{ marginBottom: 12 }}><div className="muted">Each application gets a risk-based triage that sets how deep its review goes.</div><div style={{ flex: 1 }} />
+      {canAdd && !form && <button className="btn" onClick={() => setForm({ name: "", description: "", business_owner: "", triage: {} })}>Add application</button>}</div>
+    {form && qs && (<div className="card" style={{ marginBottom: 14 }}>
+      <h3>New application · eligibility and risk-based triage</h3>
+      <div className="grid g3"><div><label>Name</label><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+        <div><label>Business owner</label><input value={form.business_owner} onChange={(e) => setForm({ ...form, business_owner: e.target.value })} /></div>
+        <div><label>What it does</label><input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div></div>
+      <label style={{ marginTop: 16 }}>Tick everything that applies</label>
+      {[...new Set(qs.map((q) => q.section))].map((sec) => (<div key={sec}><div className="muted small" style={{ marginTop: 10, fontWeight: 700 }}>{sec}</div>
+        {qs.filter((q) => q.section === sec).map((q) => (<label key={q.id} className="q" style={{ fontWeight: 400 }}>
+          <input type="checkbox" checked={!!form.triage[q.id]} onChange={(e) => setForm({ ...form, triage: { ...form.triage, [q.id]: e.target.checked } })} />{q.text}</label>))}</div>))}
+      {err && <div className="err">{err}</div>}
+      <div className="row" style={{ marginTop: 14 }}><button className="btn" disabled={!form.name} onClick={save}>Save and set review tier</button><button className="btn ghost" onClick={() => setForm(null)}>Cancel</button></div>
+    </div>)}
+    <div className="card"><table><thead><tr><th>Application</th><th>Review tier</th><th>Owner</th><th>Open (latest scan)</th><th>Last scan</th><th></th></tr></thead><tbody>
+      {apps.map((a) => (<tr key={a.id}><td><b>{a.name}</b><div className="muted small">{a.description}</div></td><td>{a.tier}</td><td>{a.business_owner}</td>
+        <td>{SEVS.map((s) => a.open[s] ? <span key={s} style={{ marginRight: 6 }}><Sev s={s} /> {a.open[s]}</span> : null)}</td>
+        <td>{a.last_scan_at ? fmt(a.last_scan_at) : <span className="muted">never</span>}</td>
+        <td className="row"><button className="btn sm" onClick={() => go("scan", a.id)}>Scan</button>{a.last_scan && <button className="btn sm ghost" onClick={() => go("findings", "scan_id=" + a.last_scan)}>Findings</button>}</td></tr>))}
+    </tbody></table></div>
+  </>);
+}
+
+/* ------------------------------ New scan ------------------------------ */
+export function NewScan({ me, go, param, say }) {
+  const [apps] = useLoad(() => api("/applications"));
+  const [kind, setKind] = useState("sample");
+  const [appId, setAppId] = useState(param || "");
+  const [target, setTarget] = useState("");
+  const [file, setFile] = useState(null);
+  const [checks, setChecks] = useState(Object.keys(CHECK_LABEL));
+  const [auth, setAuth] = useState({ authorised_by: "", authorisation_ref: "", authorisation_scope: "", confirm_authorised: false });
+  const [scan, setScan] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { if (apps && !appId && apps[0]) setAppId(String(apps[0].id)); }, [apps]); // eslint-disable-line
+  useEffect(() => {
+    if (!scan || ["done", "failed"].includes(scan.status)) return;
+    const t = setTimeout(() => api("/scans/" + scan.id).then(setScan), 900);
+    return () => clearTimeout(t);
+  }, [scan]);
+  if (!me.roles.includes("pentester") && !me.roles.includes("admin")) return <div className="card">Only a Pen tester can start scans. Switch to a Pen tester to continue.</div>;
+  if (!apps) return <Loading />;
+  const start = async () => {
+    setErr("");
+    try {
+      let s;
+      if (kind === "upload") {
+        const fd = new FormData();
+        fd.append("application_id", appId); fd.append("authorised_by", auth.authorised_by); fd.append("authorisation_ref", auth.authorisation_ref);
+        fd.append("confirm_authorised", auth.confirm_authorised); fd.append("checks", checks.join(",")); fd.append("file", file);
+        s = await api("/scans/upload", { method: "POST", body: fd });
+      } else s = await api("/scans", { method: "POST", body: { application_id: Number(appId), kind, target, checks, ...auth } });
+      setScan(s);
+    } catch (e) { setErr(e.message); }
+  };
+  if (scan) {
+    const c = scan.summary?.counts;
+    return (<div className="card" style={{ maxWidth: 720 }}>
+      <h3>Scan #{scan.id} · {scan.application}</h3><p className="muted mono">{scan.target}</p>
+      {scan.status === "failed" ? <div className="err">Scan failed: {scan.error}</div> : scan.status !== "done" ? (<>
+        <div className="progress"><div /></div><p className="muted">{scan.progress || "Starting…"}</p></>) : (<>
+        <p className="ok"><b>Finished.</b> {scan.summary.projects.length} projects, {scan.summary.projects.reduce((a, p) => a + p.files, 0)} files in {scan.summary.seconds}s.
+          {scan.summary.suppressed?.length > 0 && ` ${scan.summary.suppressed.length} known false positives suppressed (code unchanged).`}</p>
+        <div className="grid g4" style={{ margin: "12px 0" }}>{SEVS.map((s) => <div key={s} className="card kpi" style={{ borderTop: `3px solid ${SEV_COL[s]}` }}><b>{c[s]}</b><span>{s}</span></div>)}</div>
+        <div className="row"><button className="btn gold" onClick={() => go("findings", "scan_id=" + scan.id)}>Review findings</button>
+          <button className="btn ghost" onClick={() => go("dashboard")}>Dashboard</button><button className="btn ghost" onClick={() => setScan(null)}>New scan</button></div></>)}
+    </div>);
+  }
+  const ok = appId && auth.authorised_by.length > 2 && auth.authorisation_ref.length > 1 && auth.confirm_authorised && checks.length &&
+    (kind === "sample" || (kind === "upload" ? file : target));
+  return (<div className="grid g2" style={{ alignItems: "start" }}>
+    <div className="card">
+      <h3>1. What to scan</h3>
+      <label>Application</label><select value={appId} onChange={(e) => setAppId(e.target.value)}>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+      <div className="tabs" style={{ marginTop: 14 }}>{[["sample", "Sample app"], ["path", "Drive or folder"], ["git", "Git repository"], ["upload", "Upload code (.zip)"], ["url", "Live URL / API"]].map(([k, l]) =>
+        <button key={k} className={"tab" + (kind === k ? " on" : "")} onClick={() => setKind(k)}>{l}</button>)}</div>
+      {kind === "sample" && <p className="muted">SamplePay is a deliberately vulnerable estate (payments API, mobile wallet, website) built into the product. Safe to scan anywhere.</p>}
+      {kind === "path" && <><label>Folder on the PaySec server (e.g. a mounted share)</label><input className="mono" placeholder="/scan/projects or D:\Projects" value={target} onChange={(e) => setTarget(e.target.value)} />
+        <p className="muted small">Every project inside is found automatically: Git repos, Node, Python, Java, Go, containers, Terraform, Android and iOS.</p></>}
+      {kind === "git" && <><label>Repository URL (https)</label><input className="mono" placeholder="https://github.com/your-org/payments-api" value={target} onChange={(e) => setTarget(e.target.value)} />
+        <p className="muted small">Cloned once, read-only, then scanned in the sandbox. Private repos use the access token your admin set on the server.</p></>}
+      {kind === "upload" && <><label>Code archive</label><input type="file" accept=".zip" onChange={(e) => setFile(e.target.files[0])} /><p className="muted small">Stays on this server. Nothing is sent anywhere.</p></>}
+      {kind === "url" && <><label>URL you are authorised to test</label><input className="mono" placeholder="https://api.staging.bank.internal" value={target} onChange={(e) => setTarget(e.target.value)} />
+        <p className="muted small">Non-intrusive: TLS versions and certificate, security headers, cookies and CORS. No attack payloads or login attempts.</p></>}
+      {kind !== "url" && <><h3 style={{ marginTop: 18 }}>2. Checks</h3><div className="checks">{Object.entries(CHECK_LABEL).map(([k, l]) => (
+        <label key={k}><input type="checkbox" checked={checks.includes(k)} onChange={(e) => setChecks(e.target.checked ? [...checks, k] : checks.filter((x) => x !== k))} />{l}</label>))}</div></>}
+    </div>
+    <div className="card">
+      <h3>{kind === "url" ? "2" : "3"}. Written authorisation</h3>
+      <p className="muted small">PaySec Review records the system owner's authorisation with every scan. It does not replace it.</p>
+      <label>Authorised by (system owner)</label><input value={auth.authorised_by} onChange={(e) => setAuth({ ...auth, authorised_by: e.target.value })} placeholder="Name, title" />
+      <label>Authorisation reference</label><input value={auth.authorisation_ref} onChange={(e) => setAuth({ ...auth, authorisation_ref: e.target.value })} placeholder="Change, ticket or email reference" />
+      <label>Scope notes (optional)</label><textarea value={auth.authorisation_scope} onChange={(e) => setAuth({ ...auth, authorisation_scope: e.target.value })} />
+      <label className="q" style={{ fontWeight: 400 }}><input type="checkbox" checked={auth.confirm_authorised} onChange={(e) => setAuth({ ...auth, confirm_authorised: e.target.checked })} />
+        I confirm I hold written authorisation from the system owner for this scan and scope.</label>
+      {err && <div className="err">{err}</div>}
+      <button className="btn gold" style={{ marginTop: 14 }} disabled={!ok} onClick={start}>Run security scan</button>
+    </div>
+  </div>);
+}
+
+/* ------------------------------ Findings ------------------------------ */
+function parseParam(p) { const o = {}; (p || "").split("&").forEach((kv) => { const [k, v] = kv.split("="); if (k) o[k] = decodeURIComponent(v || ""); }); return o; }
+
+export function Findings({ me, param, say, refreshQueue }) {
+  const init = parseParam(param);
+  const [scans] = useLoad(() => api("/scans"));
+  const [f, setF] = useState({ scan_id: init.scan_id || "", severity: init.severity || "", area: init.area || "", status: init.status || "", q: "" });
+  const [rows, setRows] = useState(null);
+  const [open, setOpen] = useState(init.id || null);
+  useEffect(() => { if (scans && !f.scan_id && scans.find((s) => s.status === "done")) setF((x) => ({ ...x, scan_id: String(scans.find((s) => s.status === "done").id) })); }, [scans]); // eslint-disable-line
+  const load = () => { if (!f.scan_id) return; const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString(); api("/findings?" + qs).then(setRows); };
+  useEffect(load, [f.scan_id, f.severity, f.area, f.status]); // eslint-disable-line
+  const shown = useMemo(() => (rows || []).filter((r) => !f.q || `${r.title} ${r.file} ${r.project}`.toLowerCase().includes(f.q.toLowerCase())), [rows, f.q]);
+  const areas = useMemo(() => [...new Set((rows || []).map((r) => r.area))].sort(), [rows]);
+  if (!scans) return <Loading />;
+  if (!scans.length) return <div className="card">No scans yet.</div>;
+  return (<>
+    <div className="filters">
+      <select value={f.scan_id} onChange={(e) => setF({ ...f, scan_id: e.target.value })}>{scans.map((s) => <option key={s.id} value={s.id}>Scan #{s.id} · {s.application} · {s.status}</option>)}</select>
+      <select value={f.severity} onChange={(e) => setF({ ...f, severity: e.target.value })}><option value="">All severities</option>{SEVS.map((s) => <option key={s}>{s}</option>)}</select>
+      <select value={f.area} onChange={(e) => setF({ ...f, area: e.target.value })}><option value="">All areas</option>{["SAST", "Passwords", "Third-party", "Cloud", "Container", "GitHub", "Mobile", "HTTPS", ...areas].filter((v, i, a) => a.indexOf(v) === i).map((a) => <option key={a}>{a}</option>)}</select>
+      <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">All statuses</option><option value="open">Open in workflow</option><option value="new">Awaiting review</option><option value="closed">Closed</option><option value="dismissed">Dismissed</option></select>
+      <input placeholder="Search title, file, project" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} style={{ flex: 1 }} />
+    </div>
+    <div className="card" style={{ padding: 0 }}><table><thead><tr><th>Severity</th><th>Finding</th><th>Project · location</th><th>Area</th><th>Status</th></tr></thead><tbody>
+      {!rows ? <tr><td colSpan="5" className="muted">Loading…</td></tr> : shown.map((r) => (
+        <tr key={r.id} className="click" onClick={() => setOpen(r.id)}><td><Sev s={r.severity} /></td><td><b>{r.title}</b></td>
+          <td><div>{r.project}</div><div className="mono muted">{r.file}{r.line ? ":" + r.line : ""}</div></td><td>{r.area}</td><td><Status f={r} /></td></tr>))}
+      {rows && !shown.length && <tr><td colSpan="5" className="muted">No findings match.</td></tr>}
+    </tbody></table></div>
+    <p className="muted small">{shown.length} findings shown.</p>
+    {open && <FindingDrawer id={open} me={me} onClose={() => setOpen(null)} onChange={() => { load(); refreshQueue(); }} say={say} />}
+  </>);
+}
+
+const REAL = ["new", "reported", "fixed", "retest_passed", "tiso_approved", "closed"];
+const REAL_L = ["Pen tester identifies", "Dev fixes", "Pen tester re-tests", "TISO approves", "ITAO closes"];
+
+function FindingDrawer({ id, me, onClose, onChange, say }) {
+  const [f, setF] = useState(null);
+  const [settings] = useLoad(() => api("/settings"));
+  const [pending, setPending] = useState(null);
+  const [comment, setComment] = useState("");
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState("");
+  useEffect(() => { api("/findings/" + id).then(setF); }, [id]);
+  if (!f) return <><div className="shade" onClick={onClose} /><div className="drawer muted">Loading…</div></>;
+  const act = async (action) => {
+    setErr("");
+    const ui = ACTION_UI[action];
+    if ((ui.comment || ui.reason) && pending !== action) { setPending(action); setComment(""); setReason(""); return; }
+    try {
+      const nf = await api(`/findings/${f.id}/action`, { method: "POST", body: { action, comment, reason } });
+      setF(nf); setPending(null); onChange(); say(ACTION_UI[action].label + " ✓");
+    } catch (e) { setErr(e.message); }
+  };
+  const addNote = async () => { if (!note.trim()) return; setF(await api(`/findings/${f.id}/comment`, { method: "POST", body: { comment: note } })); setNote(""); };
+  const ticket = async (system) => { try { const r = await api(`/findings/${f.id}/ticket`, { method: "POST", body: { system } }); setF({ ...f, ticket_ref: r.ticket }); say("Ticket " + r.ticket); } catch (e) { setErr(e.message); } };
+  const isFp = f.status.startsWith("fp_") || f.status === "dismissed";
+  const idx = REAL.indexOf(f.status);
+  const roleFor = { report: "pentester", mark_fixed: "dev", retest_pass: "pentester", retest_fail: "pentester", tiso_approve: "tiso", itao_close: "itao",
+    fp_propose: "pentester", fp_approve: "tiso", fp_reject: "tiso", iso_endorse: "iso", iso_challenge: "iso" };
+  const waitingOn = { new: "pentester", reported: "dev", fixed: "pentester", retest_passed: "tiso", tiso_approved: "itao", fp_proposed: "tiso", fp_tiso_approved: "iso" }[f.status];
+  const integ = settings?.integrations || {};
+  return (<>
+    <div className="shade" onClick={onClose} />
+    <div className="drawer">
+      <div className="row"><Sev s={f.severity} /><span className="pill">{f.area}</span>{f.cwe && <span className="pill">{f.cwe}</span>}<span className="muted small">#{f.id} · {f.rule_id}</span><div style={{ flex: 1 }} /><button className="btn ghost sm" onClick={onClose}>Close</button></div>
+      <h2>{f.title}</h2>
+      <div className="mono muted">{f.project} / {f.file}{f.line ? ":" + f.line : ""}</div>
+      <div className="code" style={{ marginTop: 10 }}>{f.snippet}</div>
+      <div className="explain"><div><b>What it means</b>{f.meaning || "—"}</div><div><b>Real impact if it goes wrong</b>{f.impact || "—"}</div></div>
+      <div className="card" style={{ background: "#f7fbf7", borderColor: "#cfe6d2" }}><b>How to fix</b><p style={{ margin: "6px 0 0" }}>{f.fix}</p></div>
+
+      <h3 style={{ marginTop: 18 }}>Sign-off</h3>
+      {!isFp ? <div className="flow">{REAL_L.map((l, i) => <span key={l} className={f.status === "closed" || i < idx ? "done" : i === idx ? "now" : ""}>{l}</span>)}</div>
+        : <div className="flow">{["Pen tester proposes", "TISO approves", ...(f.severity === "critical" ? ["ISO endorses"] : []), "Dismissed · on record"].map((l, i) => {
+          const at = { fp_proposed: 1, fp_tiso_approved: 2, dismissed: 9 }[f.status];
+          return <span key={l} className={i < at ? "done" : i === at ? "now" : ""}>{l}</span>; })}</div>}
+      <div><Status f={f} />{waitingOn && <span className="muted small"> · waiting on the {ROLE_LABEL[waitingOn]}</span>}</div>
+      {f.fp_reason && <p className="small"><b>False-positive reason:</b> {f.fp_reason} — {f.fp_evidence}</p>}
+
+      {f.actions.length > 0 ? (<div className="actionbox">
+        <div className="small muted" style={{ marginBottom: 8 }}>You can act as <b>{ROLE_LABEL[roleFor[f.actions[0]]]}</b>:</div>
+        <div className="row">{f.actions.map((a) => <button key={a} className={"btn sm " + (ACTION_UI[a].tone || "")} onClick={() => act(a)}>{ACTION_UI[a].label}</button>)}</div>
+        {pending && (<div style={{ marginTop: 10 }}>
+          {ACTION_UI[pending].reason && <><label>Reason</label><select value={reason} onChange={(e) => setReason(e.target.value)}><option value="">Choose…</option>{(settings?.fp_reasons || []).map((r) => <option key={r}>{r}</option>)}</select></>}
+          <label>{ACTION_UI[pending].comment}</label><textarea value={comment} onChange={(e) => setComment(e.target.value)} />
+          <div className="row" style={{ marginTop: 8 }}><button className="btn sm" onClick={() => act(pending)}>Submit: {ACTION_UI[pending].label}</button><button className="btn ghost sm" onClick={() => setPending(null)}>Cancel</button></div>
+        </div>)}
+        {err && <div className="err">{err}</div>}
+      </div>) : waitingOn && <p className="muted small">Nothing for you to sign on this finding right now.{err && <span className="err"> {err}</span>}</p>}
+
+      <h3 style={{ marginTop: 18 }}>Record</h3>
+      <div className="timeline">
+        <div><b>Raised by scanner</b><div className="muted small">fingerprint {f.fingerprint}</div></div>
+        {f.events.map((e, i) => (<div key={i}><b>{e.label}</b> · {e.user} <span className="muted">({e.role})</span><div className="muted small">{fmt(e.at)}</div>{e.comment && <div>“{e.comment}”</div>}</div>))}
+      </div>
+      <div className="row"><input placeholder={"Add a comment as " + me.name} value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1 }} /><button className="btn sm ghost" onClick={addNote}>Comment</button></div>
+      <h3 style={{ marginTop: 18 }}>Tickets</h3>
+      {f.ticket_ref ? <p>Linked: <b>{f.ticket_ref}</b></p> : (<div className="row">
+        <button className="btn sm ghost" disabled={!integ.jira} onClick={() => ticket("jira")}>Create Jira issue</button>
+        <button className="btn sm ghost" disabled={!integ.servicenow} onClick={() => ticket("servicenow")}>Create ServiceNow ticket</button>
+        {!integ.jira && !integ.servicenow && <span className="muted small">Connect Jira or ServiceNow in the server settings to enable.</span>}</div>)}
+    </div>
+  </>);
+}
+
+/* ------------------------------ My queue ------------------------------ */
+export function Queue({ me, say, refreshQueue }) {
+  const [rows, reload] = useLoad(() => api("/queue"));
+  const [open, setOpen] = useState(null);
+  if (!rows) return <Loading />;
+  const acting = rows.filter((r) => r.status !== "new");
+  const fresh = rows.filter((r) => r.status === "new");
+  const T = ({ list }) => (<table><thead><tr><th>Severity</th><th>Finding</th><th>Project</th><th>Status</th></tr></thead><tbody>
+    {list.map((r) => <tr key={r.id} className="click" onClick={() => setOpen(r.id)}><td><Sev s={r.severity} /></td><td><b>{r.title}</b><div className="mono muted">{r.file}:{r.line}</div></td><td>{r.project}</td><td><Status f={r} /></td></tr>)}
+    {!list.length && <tr><td colSpan="4" className="muted">Nothing waiting on you.</td></tr>}</tbody></table>);
+  return (<>
+    <p className="muted">Items waiting on you as {me.roles.map((r) => ROLE_LABEL[r]).join(", ")}.</p>
+    <div className="card" style={{ padding: 0, marginBottom: 14 }}><h3 style={{ padding: "14px 16px 0" }}>Needs your sign-off ({acting.length})</h3><T list={acting} /></div>
+    {me.roles.includes("pentester") && <div className="card" style={{ padding: 0 }}><h3 style={{ padding: "14px 16px 0" }}>New from the scanner, awaiting review ({fresh.length})</h3><T list={fresh.slice(0, 100)} /></div>}
+    {open && <FindingDrawer id={open} me={me} onClose={() => setOpen(null)} onChange={() => { reload(); refreshQueue(); }} say={say} />}
+  </>);
+}
+
+/* ------------------------------ Reports ------------------------------ */
+export function Reports() {
+  const [scans] = useLoad(() => api("/scans"));
+  if (!scans) return <Loading />;
+  const done = scans.filter((s) => s.status === "done");
+  return (<div className="card" style={{ padding: 0 }}><table><thead><tr><th>Scan</th><th>Application</th><th>Findings</th><th>Finished</th><th>Reports and exports</th></tr></thead><tbody>
+    {done.map((s) => (<tr key={s.id}><td>#{s.id}</td><td><b>{s.application}</b><div className="mono muted">{s.target}</div></td>
+      <td>{SEVS.map((v) => <span key={v} style={{ marginRight: 8 }}><Sev s={v} /> {s.summary.counts?.[v] ?? 0}</span>)}</td><td>{fmt(s.finished_at)}</td>
+      <td className="row">
+        <a className="btn sm" href={`/api/scans/${s.id}/report`} target="_blank" rel="noreferrer">Assessment report (PDF)</a>
+        <a className="btn sm gold" href={`/api/scans/${s.id}/board`} target="_blank" rel="noreferrer">Board summary</a>
+        {s.components > 0 && <a className="btn sm ghost" href={`/api/scans/${s.id}/sbom`}>SBOM</a>}
+        <a className="btn sm ghost" href={`/api/scans/${s.id}/sarif`}>SARIF</a>
+        <a className="btn sm ghost" href={`/api/scans/${s.id}/export.csv`}>CSV</a>
+      </td></tr>))}
+    {!done.length && <tr><td colSpan="5" className="muted">No finished scans yet.</td></tr>}
+  </tbody></table></div>);
+}
+
+/* ------------------------------ Settings ------------------------------ */
+export function Settings({ me, say }) {
+  const [s] = useLoad(() => api("/settings"));
+  const [users, reloadUsers] = useLoad(() => (me.roles.includes("admin") ? api("/users") : Promise.resolve(null)));
+  const [nu, setNu] = useState({ username: "", name: "", email: "", roles: ["dev"], password: "" });
+  const [err, setErr] = useState("");
+  if (!s) return <Loading />;
+  const L = s.licence;
+  const addUser = async () => { setErr(""); try { await api("/users", { method: "POST", body: nu }); setNu({ username: "", name: "", email: "", roles: ["dev"], password: "" }); reloadUsers(); say("User added"); } catch (e) { setErr(e.message); } };
+  const Yes = ({ v }) => <span className={v ? "ok" : "muted"}>{v ? "● Connected" : "○ Not configured"}</span>;
+  return (<div className="grid g2" style={{ alignItems: "start" }}>
+    <div className="card"><h3>Licence</h3><p>{L.message}</p>{L.customer && <p className="small muted">Edition {L.edition} · {L.seats} seats · expires {L.expires}</p>}
+      <p className="small muted">Offline licence. No call-home. When it ends, everything keeps running with a reminder.</p>
+      <h3 style={{ marginTop: 16 }}>Platform</h3>
+      <table><tbody><tr><td>Version</td><td>{s.version}</td></tr><tr><td>Database</td><td>{s.database}</td></tr>
+        <tr><td>Scan sandbox</td><td>{s.sandbox ? "Sealed (no network)" : "In-process (laptop mode)"}</td></tr>
+        <tr><td>Scan roots</td><td className="mono">{s.scan_roots.length ? s.scan_roots.join(", ") : "Any folder"}</td></tr>
+        <tr><td>Single sign-on</td><td><Yes v={s.sso.enabled} /> {s.sso.enabled && s.sso.issuer}</td></tr></tbody></table></div>
+    <div className="card"><h3>Integrations</h3><table><tbody>
+      <tr><td>Jira</td><td><Yes v={s.integrations.jira} /></td></tr><tr><td>ServiceNow</td><td><Yes v={s.integrations.servicenow} /></td></tr>
+      <tr><td>Splunk (HEC)</td><td><Yes v={s.integrations.splunk} /></td></tr><tr><td>Microsoft Sentinel</td><td><Yes v={s.integrations.sentinel} /></td></tr></tbody></table>
+      <p className="small muted">Credentials are set by your administrator as server environment variables, never typed into the browser. See the operations guide.</p></div>
+    {users && <div className="card" style={{ gridColumn: "span 2" }}><h3>People and roles</h3>
+      <table><thead><tr><th>Username</th><th>Name</th><th>Roles</th><th>Active</th></tr></thead><tbody>
+        {users.map((u) => <tr key={u.id}><td>{u.username}</td><td>{u.name}</td><td>{u.roles.map((r) => ROLE_LABEL[r]).join(", ")}</td><td>{u.active ? "Yes" : "No"}</td></tr>)}</tbody></table>
+      <div className="grid g4" style={{ marginTop: 12 }}>
+        <input placeholder="username" value={nu.username} onChange={(e) => setNu({ ...nu, username: e.target.value })} />
+        <input placeholder="Full name" value={nu.name} onChange={(e) => setNu({ ...nu, name: e.target.value })} />
+        <select value={nu.roles[0]} onChange={(e) => setNu({ ...nu, roles: [e.target.value] })}>{Object.entries(s.roles).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <input type="password" placeholder="Password (12+ chars, or blank for SSO)" value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} />
+      </div>{err && <div className="err">{err}</div>}<button className="btn sm" style={{ marginTop: 10 }} disabled={!nu.username || !nu.name} onClick={addUser}>Add person</button></div>}
+  </div>);
+}
+
+/* ------------------------------ Audit ------------------------------ */
+export function Audit({ me }) {
+  const [rows, , err] = useLoad(() => api("/audit"));
+  if (err) return <div className="card">The audit log is available to the TISO, ISO, ITAO and Admin.</div>;
+  if (!rows) return <Loading />;
+  return (<div className="card" style={{ padding: 0 }}><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead><tbody>
+    {rows.map((r, i) => <tr key={i}><td>{fmt(r.at)}</td><td>{r.user}</td><td>{r.action}</td><td className="mono">{r.detail}</td></tr>)}</tbody></table></div>);
+}

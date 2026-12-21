@@ -1,0 +1,78 @@
+# PaySec Review — bank deployment.
+#   cp .env.example .env   (edit it; COMPOSE_PROFILES=local-db runs the bundled PostgreSQL)
+#   docker compose up -d --build
+#   open http://<server>:8080
+services:
+  # Bundled PostgreSQL. On AWS, Amazon RDS is used instead (leave COMPOSE_PROFILES empty and set DATABASE_URL).
+  db:
+    image: postgres:16-alpine
+    profiles: [local-db]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: paysec
+      POSTGRES_USER: paysec
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paysec"]
+      interval: 10s
+      retries: 5
+
+  app:
+    build: .
+    image: paysec-review:1.0.0
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy, required: false}
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://paysec:${POSTGRES_PASSWORD}@db:5432/paysec}
+      PAYSEC_SANDBOX_DIR: /sandbox
+      PAYSEC_SCAN_ROOTS: /scan,/data/uploads,/data/samplepay
+    ports: ["${PAYSEC_BIND:-127.0.0.1}:8080:8080"]
+    volumes:
+      - data:/data
+      - sandbox:/sandbox
+      - ${PAYSEC_SCAN_SOURCE:-./scan}:/scan:ro
+    networks: [internal, edge]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  # Sealed scan sandbox: no network at all, code mounted read-only, non-root, no capabilities.
+  scanner:
+    image: paysec-review:1.0.0
+    restart: unless-stopped
+    depends_on: [app]
+    command: ["paysec", "worker", "--dir", "/sandbox"]
+    network_mode: none
+    volumes:
+      - data:/data:ro
+      - sandbox:/sandbox
+      - ${PAYSEC_SCAN_SOURCE:-./scan}:/scan:ro
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 4g
+    pids_limit: 256
+
+  # Nightly database backup to ./backups (see docs/operations.md for restore).
+  backup:
+    image: postgres:16-alpine
+    profiles: [local-db]
+    restart: unless-stopped
+    depends_on: [db]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    entrypoint: ["/bin/sh", "-c", "while true; do pg_dump -h db -U paysec -Fc paysec > /backups/paysec-$$(date +%F).dump; find /backups -name '*.dump' -mtime +30 -delete; sleep 86400; done"]
+    volumes: ["./backups:/backups"]
+    networks: [internal]
+
+volumes: {pgdata: {}, data: {}, sandbox: {}}
+networks:
+  internal: {internal: true}
+  edge: {}
+

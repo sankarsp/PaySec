@@ -1,0 +1,586 @@
+"""PaySec Review API server."""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import secrets
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import auth, db as D, integrations, licence, report, runner, triage, workflow
+from .auth import current_user, get_db, require
+from .engine import ALL_CHECKS, to_sarif
+
+VERSION = "1.0.0"
+DEMO = os.environ.get("PAYSEC_DEMO") == "1"
+app = FastAPI(title="PaySec Review", version=VERSION, docs_url="/api/docs", openapi_url="/api/openapi.json")
+SEC_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+               "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:"}
+
+
+@app.middleware("http")
+async def headers(request: Request, call_next):
+    resp = await call_next(request)
+    for k, v in SEC_HEADERS.items():
+        resp.headers.setdefault(k, v)
+    return resp
+
+
+def _cookie(resp: Response, tok: str):
+    resp.set_cookie("paysec_session", tok, httponly=True, samesite="strict",
+                    secure=os.environ.get("PAYSEC_SECURE_COOKIE", "0") == "1", max_age=auth.SESSION_HOURS * 3600)
+
+
+def user_out(u: D.User):
+    return {"id": u.id, "username": u.username, "name": u.name, "email": u.email, "roles": u.roles, "active": u.active}
+
+
+# ---------------- startup / seeding ----------------
+DEMO_USERS = [
+    ("priya", "Priya Raman", ["pentester"]), ("sam", "Sam Okafor", ["pentester"]), ("dev", "Diego Alvarez", ["dev"]),
+    ("tiso", "Tara Singh", ["tiso"]), ("itao", "Ian Brooks", ["itao"]), ("iso", "Grace Lin", ["iso"]),
+    ("admin", "PaySec Admin", ["admin"]), ("viewer", "Board Viewer", ["viewer"]),
+]
+
+
+@app.on_event("startup")
+def startup():
+    D.init_db()
+    db = D.SessionLocal()
+    if not db.query(D.User).count():
+        if DEMO:
+            for u, n, r in DEMO_USERS:
+                db.add(D.User(username=u, name=n, roles=r, password_hash=auth.hash_password("demo")))
+        else:
+            pw = os.environ.get("PAYSEC_ADMIN_PASSWORD") or secrets.token_urlsafe(12)
+            db.add(D.User(username="admin", name="Administrator", roles=["admin"], password_hash=auth.hash_password(pw)))
+            if not os.environ.get("PAYSEC_ADMIN_PASSWORD"):
+                print(f"\n*** First run: admin password is {pw} (change it after signing in) ***\n", flush=True)
+        db.commit()
+    if DEMO and not db.query(D.Application).count():
+        answers = {q["id"]: True for q in triage.QUESTIONS if q["id"] not in ("eol", "admin")}
+        t, _ = triage.tier(answers)
+        a = D.Application(name="SamplePay", description="Deliberately vulnerable demo estate: payments API, mobile wallet, website.",
+                          business_owner="Head of Payments (demo)", triage=answers, tier=t)
+        db.add(a)
+        db.commit()
+    db.close()
+    runner.poll_sandbox()
+
+
+# ---------------- auth ----------------
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+@app.get("/api/auth/config")
+def auth_config():
+    return {"sso": auth.oidc_enabled(), "sso_name": auth.OIDC["name"], "demo": DEMO,
+            "demo_users": [{"username": u, "name": n, "role": r[0]} for u, n, r in DEMO_USERS] if DEMO else []}
+
+
+@app.post("/api/auth/login")
+def login(body: LoginIn, response: Response, db=Depends(get_db)):
+    u = db.query(D.User).filter_by(username=body.username.strip().lower()).first()
+    if not u or not u.active or not u.password_hash or not auth.verify_password(body.password, u.password_hash):
+        D.audit(db, body.username, "login_failed")
+        db.commit()
+        raise HTTPException(401, "Wrong username or password")
+    _cookie(response, auth.new_session(db, u))
+    D.audit(db, u.username, "login")
+    db.commit()
+    return user_out(u)
+
+
+@app.post("/api/auth/demo-switch")
+def demo_switch(body: dict, response: Response, db=Depends(get_db)):
+    """Demo mode only: switch person in one click so the sign-off flow can be shown end to end."""
+    if not DEMO:
+        raise HTTPException(404)
+    u = db.query(D.User).filter_by(username=body.get("username")).first()
+    if not u:
+        raise HTTPException(404)
+    _cookie(response, auth.new_session(db, u))
+    return user_out(u)
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response, db=Depends(get_db)):
+    tok = request.cookies.get("paysec_session")
+    if tok and (st := db.get(D.SessionToken, tok)):
+        db.delete(st)
+        db.commit()
+    response.delete_cookie("paysec_session")
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(u=Depends(current_user)):
+    return user_out(u)
+
+
+@app.get("/api/auth/oidc/login")
+def oidc_login(response: Response):
+    if not auth.oidc_enabled():
+        raise HTTPException(404, "SSO not configured")
+    state, nonce = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
+    r = RedirectResponse(auth.oidc_login_url(state, nonce))
+    r.set_cookie("paysec_oidc_state", state, httponly=True, samesite="lax", max_age=600)
+    return r
+
+
+@app.get("/api/auth/oidc/callback")
+def oidc_callback(request: Request, code: str, state: str, db=Depends(get_db)):
+    if not secrets.compare_digest(state, request.cookies.get("paysec_oidc_state", "")):
+        raise HTTPException(400, "Sign-in state mismatch")
+    info = auth.oidc_exchange(code)
+    u = db.query(D.User).filter_by(sso_subject=info["sub"]).first()
+    if not u:
+        u = D.User(username=info["username"].lower(), name=info["name"], email=info["email"], roles=info["roles"], sso_subject=info["sub"])
+        db.add(u)
+    else:
+        u.roles, u.name = info["roles"], info["name"]
+    db.commit()
+    r = RedirectResponse("/")
+    _cookie(r, auth.new_session(db, u))
+    D.audit(db, u.username, "login_sso")
+    db.commit()
+    return r
+
+
+# ---------------- applications & triage ----------------
+class AppIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = ""
+    business_owner: str = ""
+    triage: dict = {}
+
+
+@app.get("/api/triage/questions")
+def triage_questions(u=Depends(current_user)):
+    return triage.QUESTIONS
+
+
+def app_out(db, a: D.Application):
+    last = db.query(D.Scan).filter_by(application_id=a.id, status="done").order_by(D.Scan.id.desc()).first()
+    open_counts = Counter(f.severity for f in db.query(D.Finding).filter(D.Finding.application_id == a.id,
+                          D.Finding.status.in_(workflow.OPEN_STATUSES)).all() if last and f.scan_id == last.id)
+    return {"id": a.id, "name": a.name, "description": a.description, "business_owner": a.business_owner, "triage": a.triage,
+            "tier": a.tier, "created_at": a.created_at, "last_scan": last.id if last else None,
+            "last_scan_at": last.finished_at if last else None, "open": {s: open_counts.get(s, 0) for s in report.SEVS}}
+
+
+@app.get("/api/applications")
+def list_apps(u=Depends(current_user), db=Depends(get_db)):
+    return [app_out(db, a) for a in db.query(D.Application).order_by(D.Application.name)]
+
+
+@app.post("/api/applications")
+def create_app(body: AppIn, u=Depends(require("pentester", "tiso", "itao")), db=Depends(get_db)):
+    t, score = triage.tier(body.triage)
+    a = D.Application(name=body.name, description=body.description, business_owner=body.business_owner, triage=body.triage, tier=t)
+    db.add(a)
+    D.audit(db, u.username, "application_created", body.name)
+    db.commit()
+    return app_out(db, a)
+
+
+# ---------------- scans ----------------
+class ScanIn(BaseModel):
+    application_id: int
+    kind: str  # path | url | sample
+    target: str = ""
+    checks: list[str] = ALL_CHECKS
+    authorised_by: str = Field(min_length=3)
+    authorisation_ref: str = Field(min_length=2)
+    authorisation_scope: str = ""
+    confirm_authorised: bool
+
+
+def scan_out(s: D.Scan):
+    return {"id": s.id, "application_id": s.application_id, "application": s.application.name, "kind": s.kind, "target": s.target,
+            "checks": s.checks, "status": s.status, "progress": s.progress, "error": s.error, "authorised_by": s.authorised_by,
+            "authorisation_ref": s.authorisation_ref, "summary": s.summary, "created_at": s.created_at, "finished_at": s.finished_at,
+            "components": len(s.sbom.get("components", [])) if s.sbom else 0}
+
+
+def _new_scan(db, u, body: ScanIn, target: str):
+    if not body.confirm_authorised:
+        raise HTTPException(400, "Written authorisation from the system owner is required before scanning.")
+    if not db.get(D.Application, body.application_id):
+        raise HTTPException(404, "Application not found")
+    checks = [c for c in body.checks if c in ALL_CHECKS] or ALL_CHECKS
+    s = D.Scan(application_id=body.application_id, kind=body.kind, target=target, checks=checks if body.kind != "url" else ["https"],
+               authorised_by=body.authorised_by, authorisation_ref=body.authorisation_ref,
+               authorisation_scope=body.authorisation_scope, started_by=u.id)
+    db.add(s)
+    D.audit(db, u.username, "scan_started", f"{body.kind} {target} authorised by {body.authorised_by} ({body.authorisation_ref})")
+    db.commit()
+    return s
+
+
+@app.post("/api/scans")
+def create_scan(body: ScanIn, u=Depends(require("pentester")), db=Depends(get_db)):
+    if body.kind == "path":
+        try:
+            target = runner.check_path_allowed(body.target)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    elif body.kind == "url":
+        if not body.target.startswith(("https://", "http://")):
+            raise HTTPException(400, "Enter a full URL starting with https://")
+        target = body.target
+    elif body.kind == "git":
+        if not body.target.startswith("https://"):
+            raise HTTPException(400, "Enter an https:// Git repository URL")
+        target = body.target
+    elif body.kind == "sample":
+        target = "SamplePay (built-in deliberately vulnerable demo estate)"
+    else:
+        raise HTTPException(400, "Unknown scan type")
+    s = _new_scan(db, u, body, target)
+    runner.start(s.id)
+    return scan_out(s)
+
+
+@app.post("/api/scans/upload")
+async def upload_scan(application_id: int = Form(...), authorised_by: str = Form(...), authorisation_ref: str = Form(...),
+                      confirm_authorised: bool = Form(...), checks: str = Form(",".join(ALL_CHECKS)), file: UploadFile = File(...),
+                      u=Depends(require("pentester")), db=Depends(get_db)):
+    if not (file.filename or "").lower().endswith(".zip"):
+        raise HTTPException(400, "Upload the code as a .zip file")
+    body = ScanIn(application_id=application_id, kind="upload", authorised_by=authorised_by, authorisation_ref=authorisation_ref,
+                  confirm_authorised=confirm_authorised, checks=checks.split(","))
+    s = _new_scan(db, u, body, file.filename)
+    up = Path(D.DATA_DIR, "uploads", str(s.id))
+    up.mkdir(parents=True, exist_ok=True)
+    zp, size = up / "upload.zip", 0
+    with open(zp, "wb") as out:
+        while chunk := await file.read(1 << 20):
+            size += len(chunk)
+            if size > runner.MAX_UPLOAD:
+                raise HTTPException(413, "Upload too large")
+            out.write(chunk)
+    try:
+        runner.safe_extract(str(zp), str(up / "src"))
+    except Exception as e:
+        s.status, s.error = "failed", str(e)
+        db.commit()
+        raise HTTPException(400, str(e))
+    zp.unlink()
+    runner.start(s.id)
+    return scan_out(s)
+
+
+@app.get("/api/scans")
+def list_scans(application_id: int | None = None, u=Depends(current_user), db=Depends(get_db)):
+    q = db.query(D.Scan)
+    if application_id:
+        q = q.filter_by(application_id=application_id)
+    return [scan_out(s) for s in q.order_by(D.Scan.id.desc()).limit(200)]
+
+
+@app.get("/api/scans/{sid}")
+def get_scan(sid: int, u=Depends(current_user), db=Depends(get_db)):
+    s = db.get(D.Scan, sid) or _404()
+    return scan_out(s)
+
+
+def _404():
+    raise HTTPException(404, "Not found")
+
+
+# ---------------- findings & workflow ----------------
+def finding_out(f: D.Finding, u: D.User | None = None, full=False):
+    d = {"id": f.id, "scan_id": f.scan_id, "application_id": f.application_id, "project": f.project, "rule_id": f.rule_id,
+         "area": f.area, "severity": f.severity, "title": f.title, "file": f.file, "line": f.line, "status": f.status,
+         "status_label": workflow.STATUS_LABEL.get(f.status, f.status), "ticket_ref": f.ticket_ref, "cwe": f.cwe}
+    if full:
+        d.update({"snippet": f.snippet, "fix": f.fix, "meaning": f.meaning, "impact": f.impact, "fp_reason": f.fp_reason,
+                  "fp_evidence": f.fp_evidence, "fingerprint": f.fingerprint, "extra": f.extra,
+                  "events": [{"at": e.at, "user": e.user_name, "role": workflow.ROLES.get(e.role, e.role), "action": e.action,
+                              "label": workflow.ACTION_LABEL.get(e.action, e.action), "comment": e.comment} for e in f.events],
+                  "actions": workflow.available_actions(f, u.roles) if u else []})
+    return d
+
+
+@app.get("/api/findings")
+def list_findings(scan_id: int | None = None, application_id: int | None = None, status: str | None = None, severity: str | None = None,
+                  area: str | None = None, q: str | None = None, u=Depends(current_user), db=Depends(get_db)):
+    qq = db.query(D.Finding)
+    if scan_id:
+        qq = qq.filter_by(scan_id=scan_id)
+    if application_id:
+        qq = qq.filter_by(application_id=application_id)
+    if status == "open":
+        qq = qq.filter(D.Finding.status.in_(workflow.OPEN_STATUSES))
+    elif status:
+        qq = qq.filter_by(status=status)
+    if severity:
+        qq = qq.filter_by(severity=severity)
+    if area:
+        qq = qq.filter_by(area=area)
+    rows = qq.limit(5000).all()
+    if q:
+        ql = q.lower()
+        rows = [f for f in rows if ql in f"{f.title} {f.file} {f.project} {f.rule_id}".lower()]
+    order = {s: i for i, s in enumerate(report.SEVS)}
+    rows.sort(key=lambda f: (order[f.severity], f.project, f.file, f.line))
+    return [finding_out(f) for f in rows]
+
+
+@app.get("/api/findings/{fid}")
+def get_finding(fid: int, u=Depends(current_user), db=Depends(get_db)):
+    return finding_out(db.get(D.Finding, fid) or _404(), u, full=True)
+
+
+class ActionIn(BaseModel):
+    action: str
+    comment: str = ""
+    reason: str = ""
+
+
+@app.post("/api/findings/{fid}/action")
+def do_action(fid: int, body: ActionIn, u=Depends(current_user), db=Depends(get_db)):
+    f = db.get(D.Finding, fid) or _404()
+    if body.action == "fp_propose" and body.reason not in workflow.FP_REASONS:
+        raise HTTPException(400, "Choose a reason for the false positive.")
+    try:
+        role = workflow.validate(body.action, f, u.id, u.roles, body.comment)
+    except workflow.WorkflowError as e:
+        raise HTTPException(409, str(e))
+    frm, to = f.status, workflow.next_status(body.action, f)
+    if body.action == "fp_propose":
+        f.fp_reason, f.fp_evidence = body.reason, body.comment
+    f.status, f.updated_at = to, D.now()
+    db.add(D.Event(finding_id=f.id, user_id=u.id, user_name=u.name, role=role, action=body.action, from_status=frm, to_status=to,
+                   comment=body.comment.strip()))
+    if to == "dismissed":
+        db.add(D.Suppression(application_id=f.application_id, fingerprint=f.fingerprint, code_hash=f.code_hash, finding_id=f.id,
+                             title=f.title, reason=f.fp_reason))
+    if body.action == "iso_challenge":
+        for s in db.query(D.Suppression).filter_by(finding_id=f.id, active=True):
+            s.active = False
+    D.audit(db, u.username, f"finding_{body.action}", f"#{f.id} {frm} -> {to}")
+    db.commit()
+    db.refresh(f)
+    integrations.emit("finding_signoff", {"finding_id": f.id, "action": body.action, "by": u.username, "role": role, "status": to})
+    return finding_out(f, u, full=True)
+
+
+@app.post("/api/findings/{fid}/comment")
+def comment(fid: int, body: dict, u=Depends(current_user), db=Depends(get_db)):
+    f = db.get(D.Finding, fid) or _404()
+    text = (body.get("comment") or "").strip()
+    if not text:
+        raise HTTPException(400, "Empty comment")
+    db.add(D.Event(finding_id=f.id, user_id=u.id, user_name=u.name, role=(u.roles or ["viewer"])[0], action="comment",
+                   from_status=f.status, to_status=f.status, comment=text[:4000]))
+    db.commit()
+    db.refresh(f)
+    return finding_out(f, u, full=True)
+
+
+@app.post("/api/findings/{fid}/ticket")
+def ticket(fid: int, body: dict, u=Depends(require("pentester", "tiso", "dev")), db=Depends(get_db)):
+    f = db.get(D.Finding, fid) or _404()
+    system = body.get("system")
+    if not integrations.configured().get(system):
+        raise HTTPException(400, f"{system} is not configured on this server")
+    try:
+        ref = integrations.jira_create(f) if system == "jira" else integrations.servicenow_create(f)
+    except Exception as e:
+        raise HTTPException(502, f"{system} refused the ticket: {e}")
+    f.ticket_ref = f"{system}:{ref}"
+    D.audit(db, u.username, "ticket_created", f"#{f.id} {f.ticket_ref}")
+    db.commit()
+    return {"ticket": f.ticket_ref}
+
+
+@app.get("/api/queue")
+def my_queue(u=Depends(current_user), db=Depends(get_db)):
+    wanted = {st for a, (frm, role, _, _) in workflow.ACTIONS.items() if role in u.roles for st in frm} - {"dismissed"}
+    if not wanted:
+        return []
+    rows = db.query(D.Finding).filter(D.Finding.status.in_(wanted)).all()
+    order = {s: i for i, s in enumerate(report.SEVS)}
+    # pen testers see "new" items as the bulk of their queue; show actionable non-new items first
+    rows.sort(key=lambda f: (f.status == "new", order[f.severity], f.id))
+    return [finding_out(f) for f in rows[:500]]
+
+
+@app.get("/api/suppressions")
+def suppressions(u=Depends(current_user), db=Depends(get_db)):
+    return [{"id": s.id, "application_id": s.application_id, "title": s.title, "reason": s.reason, "active": s.active,
+             "finding_id": s.finding_id, "created_at": s.created_at} for s in db.query(D.Suppression).order_by(D.Suppression.id.desc())]
+
+
+# ---------------- dashboard ----------------
+@app.get("/api/dashboard")
+def dashboard(application_id: int | None = None, u=Depends(current_user), db=Depends(get_db)):
+    apps = db.query(D.Application).all() if not application_id else [db.get(D.Application, application_id) or _404()]
+    latest = []
+    for a in apps:
+        s = db.query(D.Scan).filter_by(application_id=a.id, status="done").order_by(D.Scan.id.desc()).first()
+        if s:
+            latest.append(s)
+    ids = [s.id for s in latest]
+    fs = db.query(D.Finding).filter(D.Finding.scan_id.in_(ids)).all() if ids else []
+    live = [f for f in fs if f.status != "dismissed"]
+    sev = Counter(f.severity for f in live)
+    area = defaultdict(lambda: {s: 0 for s in report.SEVS})
+    for f in live:
+        area[f.area][f.severity] += 1
+    status = Counter(f.status for f in fs)
+    projects = defaultdict(lambda: {"risk": 0, **{s: 0 for s in report.SEVS}})
+    for f in live:
+        projects[f.project]["risk"] += report.W[f.severity]
+        projects[f.project][f.severity] += 1
+    trend = []
+    for s in db.query(D.Scan).filter(D.Scan.status == "done", D.Scan.application_id.in_([a.id for a in apps])).order_by(D.Scan.id).all()[-12:]:
+        trend.append({"scan": s.id, "app": s.application.name, "at": s.finished_at, **s.summary.get("counts", {})})
+    lic = licence.status()
+    return {
+        "severity": {s: sev.get(s, 0) for s in report.SEVS},
+        "areas": [{"area": k, **v} for k, v in sorted(area.items(), key=lambda x: -sum(report.W[s] * n for s, n in x[1].items()))],
+        "status": {k: status.get(k, 0) for k in workflow.STATUS_LABEL},
+        "status_labels": workflow.STATUS_LABEL,
+        "projects": sorted([{"project": k, **v} for k, v in projects.items()], key=lambda x: -x["risk"])[:10],
+        "trend": trend, "raised": len(fs), "dismissed": status.get("dismissed", 0), "closed": status.get("closed", 0),
+        "open": sum(1 for f in fs if f.status in workflow.OPEN_STATUSES),
+        "applications": len(apps), "latest_scans": [scan_out(s) for s in latest], "licence": lic,
+    }
+
+
+# ---------------- reports & exports ----------------
+def _scan_bundle(db, sid):
+    s = db.get(D.Scan, sid) or _404()
+    fs = db.query(D.Finding).filter_by(scan_id=sid).all()
+    evs = db.query(D.Event).filter(D.Event.finding_id.in_([f.id for f in fs])).order_by(D.Event.at).all() if fs else []
+    return s, fs, evs
+
+
+@app.get("/api/scans/{sid}/report", response_class=HTMLResponse)
+def scan_report(sid: int, u=Depends(current_user), db=Depends(get_db)):
+    s, fs, evs = _scan_bundle(db, sid)
+    D.audit(db, u.username, "report_generated", f"scan {sid}")
+    db.commit()
+    return report.render_report(s.application, s, fs, s.summary.get("suppressed", []), evs)
+
+
+@app.get("/api/scans/{sid}/board", response_class=HTMLResponse)
+def board(sid: int, u=Depends(current_user), db=Depends(get_db)):
+    s, fs, _ = _scan_bundle(db, sid)
+    return report.render_board(s.application, s, fs)
+
+
+@app.get("/api/scans/{sid}/sbom")
+def sbom(sid: int, u=Depends(current_user), db=Depends(get_db)):
+    s = db.get(D.Scan, sid) or _404()
+    return JSONResponse(s.sbom or {}, headers={"Content-Disposition": f'attachment; filename="sbom-scan-{sid}.cdx.json"'})
+
+
+@app.get("/api/scans/{sid}/sarif")
+def sarif(sid: int, u=Depends(current_user), db=Depends(get_db)):
+    s, fs, _ = _scan_bundle(db, sid)
+    projs = defaultdict(list)
+    for f in fs:
+        if f.status != "dismissed":
+            projs[f.project].append(f)
+    res = {"root": s.target, "projects": [type("P", (), {"path": s.target, "findings": v}) for v in projs.values()]}
+    return JSONResponse(to_sarif(res), headers={"Content-Disposition": f'attachment; filename="paysec-scan-{sid}.sarif"'})
+
+
+@app.get("/api/scans/{sid}/export.csv")
+def export_csv(sid: int, u=Depends(current_user), db=Depends(get_db)):
+    _, fs, _ = _scan_bundle(db, sid)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["id", "severity", "area", "project", "title", "file", "line", "status", "fix", "fingerprint", "ticket"])
+    for f in fs:
+        w.writerow([f.id, f.severity, f.area, f.project, f.title, f.file, f.line, f.status, f.fix, f.fingerprint, f.ticket_ref])
+    return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="paysec-scan-{sid}.csv"'})
+
+
+# ---------------- admin ----------------
+class UserIn(BaseModel):
+    username: str
+    name: str
+    email: str = ""
+    roles: list[str]
+    password: str = ""
+
+
+@app.get("/api/users")
+def users(u=Depends(require("admin")), db=Depends(get_db)):
+    return [user_out(x) for x in db.query(D.User).order_by(D.User.username)]
+
+
+@app.post("/api/users")
+def create_user(body: UserIn, u=Depends(require("admin")), db=Depends(get_db)):
+    if any(r not in workflow.ROLES for r in body.roles):
+        raise HTTPException(400, "Unknown role")
+    if db.query(D.User).filter_by(username=body.username.lower()).first():
+        raise HTTPException(409, "Username taken")
+    if body.password and len(body.password) < 12:
+        raise HTTPException(400, "Passwords need at least 12 characters")
+    x = D.User(username=body.username.lower(), name=body.name, email=body.email, roles=body.roles,
+               password_hash=auth.hash_password(body.password) if body.password else "")
+    db.add(x)
+    D.audit(db, u.username, "user_created", f"{x.username} {body.roles}")
+    db.commit()
+    return user_out(x)
+
+
+@app.patch("/api/users/{uid}")
+def update_user(uid: int, body: dict, u=Depends(require("admin")), db=Depends(get_db)):
+    x = db.get(D.User, uid) or _404()
+    if "roles" in body:
+        x.roles = [r for r in body["roles"] if r in workflow.ROLES]
+    if "active" in body:
+        x.active = bool(body["active"])
+    D.audit(db, u.username, "user_updated", f"{x.username} {body}")
+    db.commit()
+    return user_out(x)
+
+
+@app.get("/api/settings")
+def settings(u=Depends(current_user)):
+    return {"version": VERSION, "licence": licence.status(), "integrations": integrations.configured(),
+            "sso": {"enabled": auth.oidc_enabled(), "name": auth.OIDC["name"], "issuer": auth.OIDC["issuer"]},
+            "sandbox": bool(runner.SANDBOX), "git_token": bool(os.environ.get("PAYSEC_GIT_TOKEN")), "scan_roots": runner.SCAN_ROOTS, "database": D.engine.url.get_backend_name(),
+            "roles": workflow.ROLES, "fp_reasons": workflow.FP_REASONS, "checks": ALL_CHECKS, "demo": DEMO}
+
+
+@app.get("/api/audit")
+def audit_log(u=Depends(require("tiso", "iso", "itao")), db=Depends(get_db)):
+    return [{"at": a.at, "user": a.user, "action": a.action, "detail": a.detail}
+            for a in db.query(D.AuditLog).order_by(D.AuditLog.id.desc()).limit(500)]
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "version": VERSION}
+
+
+# ---------------- front-end ----------------
+STATIC = Path(os.environ.get("PAYSEC_STATIC", Path(__file__).parent / "static"))
+if STATIC.exists():
+    app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        if path.startswith("api/"):
+            raise HTTPException(404)
+        p = STATIC / path
+        if path and p.is_file() and STATIC in p.resolve().parents:
+            return FileResponse(p)
+        return FileResponse(STATIC / "index.html")
