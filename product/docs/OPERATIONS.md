@@ -59,6 +59,22 @@ All optional. Set them as server environment variables and restart.
 | `PAYSEC_HOLIDAYS` | none | Dates that don't count, e.g. `2027-01-01,2027-01-18` |
 | `PAYSEC_MAX_RISK_ACCEPTANCE_DAYS` | `90` | Longest a risk acceptance can run (calendar days) |
 
+## Who can see what
+
+On the **Applications** page, a TISO, ITAO or administrator ticks who may see each application. Pen testers, developers and viewers see nothing until they are ticked. Someone who adds an application gets access to it. People who arrive through single sign-on with no mapped group become viewers, and also see nothing until they are given an application.
+
+## Live website checks on internal systems
+
+Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, for example `10.20.0.0/16,192.168.5.10`, and restart. List only what your testers are authorised to check.
+
+## Upgrading from 1.1.0 to 1.2.0
+
+1. Take a backup. One table is added automatically (`application_access`); nothing else changes.
+2. People who already scanned or acted on a finding keep access to that application. **Give everyone else access** on the Applications page.
+3. Administrators no longer see findings or start scans. If a person does both jobs, give them a review role as well.
+4. The first scan may show new findings: issues that ignore comments used to hide, and the comments themselves.
+5. If your testers check internal websites, set `PAYSEC_LIVE_ALLOW`.
+
 ## Upgrading from 1.0.0 to 1.1.0
 
 No database change is needed; back up first as usual. Before you upgrade:

@@ -41,6 +41,9 @@ Missing: the demo page links to `media/paysec-review-demo.mp4` and `media/PaySec
 
 ## Change log
 
+**2026-12-31 · PaySec Review 1.2.0**
+- Code can't hide from the scanners, live checks refuse internal addresses, and people see only the applications they were given. See `product/docs/OPERATIONS.md` before upgrading.
+
 **2026-12-31**
 - Moved the page from `/pen-test/` to `/PaySec/`. `/pen-test/` and `/paysec/` on the server each have an `.htaccess` that redirects to `/PaySec/`, so old links keep working.
 

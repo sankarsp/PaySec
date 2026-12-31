@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .scanners import base, external, rules, sca
+from .scanners import base, external, hiding, rules, sca
 from .scanners.base import Finding, SEV_WEIGHT
 
 CHECKS = {
@@ -107,6 +107,8 @@ def scan_project(name: str, path: Path, types: list[str], checks: list[str]) -> 
             seen.add(k)
             uniq.append(f)
     uniq = merge_external(uniq, run_engines(path, name, checks, pr.engines))
+    # Attempts to switch checks off, always on. Added after the merge so they never replace the real finding on that line.
+    uniq += hiding.find(path, name)
     order = {s: i for i, s in enumerate(base.SEVERITIES)}
     pr.findings = sorted(uniq, key=lambda f: (order[f.severity], f.area, f.file, f.line))
     return pr

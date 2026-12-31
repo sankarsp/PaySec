@@ -17,12 +17,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import selectinload
 
-from . import auth, db as D, integrations, licence, report, runner, sla, triage, workflow
+from . import auth, db as D, integrations, licence, netguard, report, runner, sla, triage, workflow
 from .auth import current_user, get_db, require
 from .engine import ALL_CHECKS, to_sarif
 from .scanners import external
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -87,6 +87,9 @@ def startup():
         a = D.Application(name="SamplePay", description="Deliberately vulnerable demo estate: payments API, mobile wallet, website.",
                           business_owner="Head of Payments (demo)", triage=answers, tier=t)
         db.add(a)
+        db.flush()
+        for x in db.query(D.User).filter(D.User.username.in_(["priya", "sam", "dev", "viewer"])):
+            db.add(D.AppAccess(application_id=a.id, user_id=x.id, given_by="demo"))
         db.commit()
     db.close()
     runner.poll_sandbox()
@@ -198,7 +201,8 @@ def app_out(db, a: D.Application):
 
 @app.get("/api/applications")
 def list_apps(u=Depends(current_user), db=Depends(get_db)):
-    return [app_out(db, a) for a in db.query(D.Application).order_by(D.Application.name)]
+    seen = auth.visible_apps(db, u)
+    return [app_out(db, a) for a in db.query(D.Application).order_by(D.Application.name) if seen is None or a.id in seen]
 
 
 @app.post("/api/applications")
@@ -206,9 +210,48 @@ def create_app(body: AppIn, u=Depends(require("pentester", "tiso", "itao")), db=
     t, score = triage.tier(body.triage)
     a = D.Application(name=body.name, description=body.description, business_owner=body.business_owner, triage=body.triage, tier=t)
     db.add(a)
+    db.flush()
+    db.add(D.AppAccess(application_id=a.id, user_id=u.id, given_by=u.username))
     D.audit(db, u.username, "application_created", body.name)
     db.commit()
     return app_out(db, a)
+
+
+# ---------------- who can see an application ----------------
+can_give_access = require("admin", "tiso", "itao")
+
+
+class AccessIn(BaseModel):
+    user_ids: list[int]
+
+
+@app.get("/api/access")
+def access_overview(u=Depends(can_give_access), db=Depends(get_db)):
+    """Application names and people only. No findings, so an administrator can manage access without seeing results."""
+    given = defaultdict(list)
+    for x in db.query(D.AppAccess):
+        given[x.application_id].append(x.user_id)
+    people = [x for x in db.query(D.User).filter_by(active=True).order_by(D.User.name)]
+    return {"applications": [{"id": a.id, "name": a.name, "user_ids": sorted(given[a.id])} for a in db.query(D.Application).order_by(D.Application.name)],
+            "people": [{"id": x.id, "name": x.name, "roles": x.roles} for x in people
+                       if not auth.OVERSIGHT & set(x.roles) and set(x.roles) & {"pentester", "dev", "viewer"}]}
+
+
+@app.put("/api/applications/{aid}/access")
+def set_access(aid: int, body: AccessIn, u=Depends(can_give_access), db=Depends(get_db)):
+    a = db.get(D.Application, aid) or _404()
+    want, have = set(body.user_ids), {x.user_id: x for x in db.query(D.AppAccess).filter_by(application_id=aid)}
+    names = {x.id: x.username for x in db.query(D.User)}
+    if not want <= set(names):
+        raise HTTPException(400, "Unknown person")
+    for i in want - set(have):
+        db.add(D.AppAccess(application_id=aid, user_id=i, given_by=u.username))
+        D.audit(db, u.username, "access_given", f"{names[i]} -> {a.name}")
+    for i in set(have) - want:
+        db.delete(have[i])
+        D.audit(db, u.username, "access_removed", f"{names.get(i, i)} -> {a.name}")
+    db.commit()
+    return {"id": aid, "user_ids": sorted(want)}
 
 
 # ---------------- scans ----------------
@@ -233,8 +276,7 @@ def scan_out(s: D.Scan):
 def _new_scan(db, u, body: ScanIn, target: str):
     if not body.confirm_authorised:
         raise HTTPException(400, "Written authorisation from the system owner is required before scanning.")
-    if not db.get(D.Application, body.application_id):
-        raise HTTPException(404, "Application not found")
+    auth.check_app(db, u, body.application_id)
     checks = [c for c in body.checks if c in ALL_CHECKS] or ALL_CHECKS
     s = D.Scan(application_id=body.application_id, kind=body.kind, target=target, checks=checks if body.kind != "url" else ["https"],
                authorised_by=body.authorised_by, authorisation_ref=body.authorisation_ref,
@@ -255,6 +297,12 @@ def create_scan(body: ScanIn, u=Depends(require("pentester")), db=Depends(get_db
     elif body.kind == "url":
         if not body.target.startswith(("https://", "http://")):
             raise HTTPException(400, "Enter a full URL starting with https://")
+        try:
+            netguard.resolve(body.target)
+        except netguard.Blocked as e:
+            D.audit(db, u.username, "scan_refused", f"url {body.target}: {e}")
+            db.commit()
+            raise HTTPException(400, str(e))
         target = body.target
     elif body.kind == "git":
         if not body.target.startswith("https://"):
@@ -301,6 +349,8 @@ async def upload_scan(application_id: int = Form(...), authorised_by: str = Form
 @app.get("/api/scans")
 def list_scans(application_id: int | None = None, u=Depends(current_user), db=Depends(get_db)):
     q = db.query(D.Scan)
+    if (seen := auth.visible_apps(db, u)) is not None:
+        q = q.filter(D.Scan.application_id.in_(seen))
     if application_id:
         q = q.filter_by(application_id=application_id)
     return [scan_out(s) for s in q.order_by(D.Scan.id.desc()).limit(200)]
@@ -308,12 +358,23 @@ def list_scans(application_id: int | None = None, u=Depends(current_user), db=De
 
 @app.get("/api/scans/{sid}")
 def get_scan(sid: int, u=Depends(current_user), db=Depends(get_db)):
-    s = db.get(D.Scan, sid) or _404()
-    return scan_out(s)
+    return scan_out(_scan(db, u, sid))
 
 
 def _404():
     raise HTTPException(404, "Not found")
+
+
+def _scan(db, u, sid: int) -> D.Scan:
+    s = db.get(D.Scan, sid) or _404()
+    auth.check_app(db, u, s.application_id)
+    return s
+
+
+def _finding(db, u, fid: int) -> D.Finding:
+    f = db.get(D.Finding, fid) or _404()
+    auth.check_app(db, u, f.application_id)
+    return f
 
 
 # ---------------- findings & workflow ----------------
@@ -336,6 +397,8 @@ def finding_out(f: D.Finding, u: D.User | None = None, full=False):
 def list_findings(scan_id: int | None = None, application_id: int | None = None, status: str | None = None, severity: str | None = None,
                   area: str | None = None, q: str | None = None, u=Depends(current_user), db=Depends(get_db)):
     qq = db.query(D.Finding).options(selectinload(D.Finding.events))
+    if (seen := auth.visible_apps(db, u)) is not None:
+        qq = qq.filter(D.Finding.application_id.in_(seen))
     if scan_id:
         qq = qq.filter_by(scan_id=scan_id)
     if application_id:
@@ -361,7 +424,7 @@ def list_findings(scan_id: int | None = None, application_id: int | None = None,
 
 @app.get("/api/findings/{fid}")
 def get_finding(fid: int, u=Depends(current_user), db=Depends(get_db)):
-    return finding_out(db.get(D.Finding, fid) or _404(), u, full=True)
+    return finding_out(_finding(db, u, fid), u, full=True)
 
 
 MAX_RISK_DAYS = int(os.environ.get("PAYSEC_MAX_RISK_ACCEPTANCE_DAYS", "90"))
@@ -376,7 +439,7 @@ class ActionIn(BaseModel):
 
 @app.post("/api/findings/{fid}/action")
 def do_action(fid: int, body: ActionIn, u=Depends(current_user), db=Depends(get_db)):
-    f = db.get(D.Finding, fid) or _404()
+    f = _finding(db, u, fid)
     if body.action == "fp_propose" and body.reason not in workflow.FP_REASONS:
         raise HTTPException(400, "Choose a reason for the false positive.")
     try:
@@ -412,7 +475,7 @@ def do_action(fid: int, body: ActionIn, u=Depends(current_user), db=Depends(get_
 
 @app.post("/api/findings/{fid}/comment")
 def comment(fid: int, body: dict, u=Depends(current_user), db=Depends(get_db)):
-    f = db.get(D.Finding, fid) or _404()
+    f = _finding(db, u, fid)
     text = (body.get("comment") or "").strip()
     if not text:
         raise HTTPException(400, "Empty comment")
@@ -425,7 +488,7 @@ def comment(fid: int, body: dict, u=Depends(current_user), db=Depends(get_db)):
 
 @app.post("/api/findings/{fid}/ticket")
 def ticket(fid: int, body: dict, u=Depends(require("pentester", "tiso", "dev")), db=Depends(get_db)):
-    f = db.get(D.Finding, fid) or _404()
+    f = _finding(db, u, fid)
     system = body.get("system")
     if not integrations.configured().get(system):
         raise HTTPException(400, f"{system} is not configured on this server")
@@ -444,7 +507,9 @@ def my_queue(u=Depends(current_user), db=Depends(get_db)):
     wanted = {st for a, (frm, role, _, _) in workflow.ACTIONS.items() if role in u.roles for st in frm} - {"dismissed", "risk_accepted"}
     if not wanted:
         return []
-    rows = db.query(D.Finding).options(selectinload(D.Finding.events)).filter(D.Finding.status.in_(wanted)).all()
+    seen = auth.visible_apps(db, u)
+    rows = [f for f in db.query(D.Finding).options(selectinload(D.Finding.events)).filter(D.Finding.status.in_(wanted))
+            if seen is None or f.application_id in seen]
     order = {s: i for i, s in enumerate(report.SEVS)}
     # pen testers see "new" items as the bulk of their queue; show actionable non-new items first
     rows.sort(key=lambda f: (f.status == "new", (sla.clock(f) or {}).get("state") != "overdue", order[f.severity], f.id))
@@ -453,14 +518,19 @@ def my_queue(u=Depends(current_user), db=Depends(get_db)):
 
 @app.get("/api/suppressions")
 def suppressions(u=Depends(current_user), db=Depends(get_db)):
+    seen = auth.visible_apps(db, u)
     return [{"id": s.id, "application_id": s.application_id, "title": s.title, "reason": s.reason, "active": s.active,
-             "finding_id": s.finding_id, "created_at": s.created_at} for s in db.query(D.Suppression).order_by(D.Suppression.id.desc())]
+             "finding_id": s.finding_id, "created_at": s.created_at} for s in db.query(D.Suppression).order_by(D.Suppression.id.desc())
+            if seen is None or s.application_id in seen]
 
 
 # ---------------- dashboard ----------------
 @app.get("/api/dashboard")
 def dashboard(application_id: int | None = None, u=Depends(current_user), db=Depends(get_db)):
-    apps = db.query(D.Application).all() if not application_id else [db.get(D.Application, application_id) or _404()]
+    if application_id:
+        auth.check_app(db, u, application_id)
+    seen = auth.visible_apps(db, u)
+    apps = [a for a in db.query(D.Application) if (seen is None or a.id in seen) and application_id in (None, 0, a.id)]
     latest = []
     for a in apps:
         s = db.query(D.Scan).filter_by(application_id=a.id, status="done").order_by(D.Scan.id.desc()).first()
@@ -500,8 +570,8 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
 
 
 # ---------------- reports & exports ----------------
-def _scan_bundle(db, sid):
-    s = db.get(D.Scan, sid) or _404()
+def _scan_bundle(db, u, sid):
+    s = _scan(db, u, sid)
     fs = db.query(D.Finding).options(selectinload(D.Finding.events)).filter_by(scan_id=sid).all()
     evs = db.query(D.Event).filter(D.Event.finding_id.in_([f.id for f in fs])).order_by(D.Event.at).all() if fs else []
     return s, fs, evs
@@ -509,7 +579,7 @@ def _scan_bundle(db, sid):
 
 @app.get("/api/scans/{sid}/report", response_class=HTMLResponse)
 def scan_report(sid: int, u=Depends(current_user), db=Depends(get_db)):
-    s, fs, evs = _scan_bundle(db, sid)
+    s, fs, evs = _scan_bundle(db, u, sid)
     D.audit(db, u.username, "report_generated", f"scan {sid}")
     db.commit()
     return report.render_report(s.application, s, fs, s.summary.get("suppressed", []), evs)
@@ -517,19 +587,19 @@ def scan_report(sid: int, u=Depends(current_user), db=Depends(get_db)):
 
 @app.get("/api/scans/{sid}/board", response_class=HTMLResponse)
 def board(sid: int, u=Depends(current_user), db=Depends(get_db)):
-    s, fs, _ = _scan_bundle(db, sid)
+    s, fs, _ = _scan_bundle(db, u, sid)
     return report.render_board(s.application, s, fs)
 
 
 @app.get("/api/scans/{sid}/sbom")
 def sbom(sid: int, u=Depends(current_user), db=Depends(get_db)):
-    s = db.get(D.Scan, sid) or _404()
+    s = _scan(db, u, sid)
     return JSONResponse(s.sbom or {}, headers={"Content-Disposition": f'attachment; filename="sbom-scan-{sid}.cdx.json"'})
 
 
 @app.get("/api/scans/{sid}/sarif")
 def sarif(sid: int, u=Depends(current_user), db=Depends(get_db)):
-    s, fs, _ = _scan_bundle(db, sid)
+    s, fs, _ = _scan_bundle(db, u, sid)
     projs = defaultdict(list)
     for f in fs:
         if f.status != "dismissed":
@@ -540,7 +610,7 @@ def sarif(sid: int, u=Depends(current_user), db=Depends(get_db)):
 
 @app.get("/api/scans/{sid}/export.csv")
 def export_csv(sid: int, u=Depends(current_user), db=Depends(get_db)):
-    _, fs, _ = _scan_bundle(db, sid)
+    _, fs, _ = _scan_bundle(db, u, sid)
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["id", "severity", "area", "project", "title", "file", "line", "status", "fix", "fingerprint", "ticket", "deadline_for", "due", "deadline_state"])
@@ -603,7 +673,7 @@ def settings(u=Depends(current_user)):
 
 
 @app.get("/api/audit")
-def audit_log(u=Depends(require("tiso", "iso", "itao", "ciso")), db=Depends(get_db)):
+def audit_log(u=Depends(require("tiso", "iso", "itao", "ciso", "admin")), db=Depends(get_db)):
     return [{"at": a.at, "user": a.user, "action": a.action, "detail": a.detail}
             for a in db.query(D.AuditLog).order_by(D.AuditLog.id.desc()).limit(500)]
 

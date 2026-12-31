@@ -17,7 +17,7 @@ def login(c, user):
 
 
 def wait_scan(c, sid):
-    for _ in range(100):
+    for _ in range(1200):  # real engines take longer
         s = c.get(f"/api/scans/{sid}").json()
         if s["status"] in ("done", "failed"):
             return s

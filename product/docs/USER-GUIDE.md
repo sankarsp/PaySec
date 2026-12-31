@@ -10,10 +10,12 @@
 | **ITAO** | Gives the final sign-off, which closes Medium and Low findings; accepts risk |
 | **CISO** | Does the final audit of every Critical and High finding, then closes it or sends it back to the TISO |
 | **ISO** (second line) | Endorses dismissal of Critical false positives and every risk acceptance; can challenge any dismissal |
-| **Admin** | Manages people, roles and settings |
-| **Viewer** | Read-only: dashboard and reports |
+| **Admin** | Manages people, roles and who can see each application. Does not see findings or start scans |
+| **Viewer** | Read-only: dashboard and reports for the applications they were given |
 
 One person can't act in two different roles on the same finding.
+
+Pen testers, developers and viewers see only the applications they were given. A TISO, ITAO or administrator sets this on the **Applications** page.
 
 ## A finding's journey
 

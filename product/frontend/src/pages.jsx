@@ -104,7 +104,8 @@ export function Applications({ me, go, say }) {
     setErr("");
     try { await api("/applications", { method: "POST", body: form }); setForm(null); reload(); say("Application added"); } catch (e) { setErr(e.message); }
   };
-  const canAdd = me.roles.some((r) => ["admin", "pentester", "tiso", "itao"].includes(r));
+  const canAdd = me.roles.some((r) => ["pentester", "tiso", "itao"].includes(r));
+  const canGive = me.roles.some((r) => ["admin", "tiso", "itao"].includes(r));
   if (!apps) return <Loading />;
   return (<>
     <div className="row" style={{ marginBottom: 12 }}><div className="muted">Each application gets a risk-based triage that sets how deep its review goes.</div><div style={{ flex: 1 }} />
@@ -125,9 +126,35 @@ export function Applications({ me, go, say }) {
       {apps.map((a, ai) => (<tr key={a.id}><td><b>{a.name}</b><div className="muted small">{a.description}</div></td><td data-tour={ai === 0 ? "tier" : undefined}>{a.tier}</td><td>{a.business_owner}</td>
         <td>{SEVS.map((s) => a.open[s] ? <span key={s} style={{ marginRight: 6 }}><Sev s={s} /> {a.open[s]}</span> : null)}</td>
         <td>{a.last_scan_at ? fmt(a.last_scan_at) : <span className="muted">never</span>}</td>
-        <td className="row"><button className="btn sm" onClick={() => go("scan", a.id)}>Scan</button>{a.last_scan && <button className="btn sm ghost" onClick={() => go("findings", "scan_id=" + a.last_scan)}>Findings</button>}</td></tr>))}
+        <td className="row">{me.roles.includes("pentester") && <button className="btn sm" onClick={() => go("scan", a.id)}>Scan</button>}{a.last_scan && <button className="btn sm ghost" onClick={() => go("findings", "scan_id=" + a.last_scan)}>Findings</button>}</td></tr>))}
+      {!apps.length && <tr><td colSpan="6" className="muted">{canGive ? "Nothing to show for your role." : "You have not been given an application yet. Ask your TISO, ITAO or administrator for access."}</td></tr>}
     </tbody></table></div>
+    {canGive && <AccessPanel key={apps.length} say={say} />}
   </>);
+}
+
+/* Who can see each application. TISO, ITAO, CISO and ISO see all of them; everyone else needs to be ticked here. */
+function AccessPanel({ say }) {
+  const [d, reload] = useLoad(() => api("/access"));
+  const [edit, setEdit] = useState(null); // { id, ids }
+  const [err, setErr] = useState("");
+  if (!d) return null;
+  const name = Object.fromEntries(d.people.map((p) => [p.id, p.name]));
+  const save = async () => {
+    setErr("");
+    try { await api(`/applications/${edit.id}/access`, { method: "PUT", body: { user_ids: edit.ids } }); setEdit(null); reload(); say("Access saved"); } catch (e) { setErr(e.message); }
+  };
+  const flip = (id) => setEdit({ ...edit, ids: edit.ids.includes(id) ? edit.ids.filter((x) => x !== id) : [...edit.ids, id] });
+  return (<div className="card" style={{ marginTop: 14 }}><h3>Who can see each application</h3>
+    <p className="muted small">Pen testers, developers and viewers see only the applications they are ticked for. The TISO, ITAO, CISO and ISO see all of them. Every change is recorded in the audit log.</p>
+    <table><thead><tr><th>Application</th><th>People with access</th><th></th></tr></thead><tbody>
+      {d.applications.map((a) => edit && edit.id === a.id ? (<tr key={a.id}><td><b>{a.name}</b></td><td>
+        {d.people.map((p) => <label key={p.id} className="q" style={{ fontWeight: 400 }}><input type="checkbox" checked={edit.ids.includes(p.id)} onChange={() => flip(p.id)} />{p.name} <span className="muted small">{p.roles.map((r) => ROLE_LABEL[r]).join(", ")}</span></label>)}
+        {err && <div className="err">{err}</div>}</td>
+        <td className="row"><button className="btn sm" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setEdit(null)}>Cancel</button></td></tr>)
+        : (<tr key={a.id}><td><b>{a.name}</b></td><td>{a.user_ids.filter((i) => name[i]).map((i) => name[i]).join(", ") || <span className="muted">Oversight roles only</span>}</td>
+          <td><button className="btn sm ghost" onClick={() => { setErr(""); setEdit({ id: a.id, ids: a.user_ids }); }}>Change access</button></td></tr>))}
+    </tbody></table></div>);
 }
 
 /* ------------------------------ New scan ------------------------------ */
@@ -147,7 +174,7 @@ export function NewScan({ me, go, param, say }) {
     const t = setTimeout(() => api("/scans/" + scan.id).then(setScan), 900);
     return () => clearTimeout(t);
   }, [scan]);
-  if (!me.roles.includes("pentester") && !me.roles.includes("admin")) return <div className="card">Only a Pen tester can start scans. Switch to a Pen tester to continue.</div>;
+  if (!me.roles.includes("pentester")) return <div className="card">Only a Pen tester can start scans. Switch to a Pen tester to continue.</div>;
   if (!apps) return <Loading />;
   const start = async () => {
     setErr("");
