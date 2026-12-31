@@ -1,6 +1,6 @@
 # PaySec Review on Amazon EKS.
 # Before applying:
-#   1. Push the image to ECR:  docker build -t <account>.dkr.ecr.<region>.amazonaws.com/paysec-review:1.1.0 . && docker push ...
+#   1. Push the image to ECR:  docker build -t <account>.dkr.ecr.<region>.amazonaws.com/paysec-review:1.2.0 . && docker push ...
 #   2. Replace <ECR_IMAGE> below. Install the EFS CSI driver and create the "efs-sc" StorageClass on your EFS file system.
 #      Install the AWS Load Balancer Controller. Network policies must be enforced (VPC CNI network policy or Calico).
 #   3. Create the secret (managed PostgreSQL URL, admin password, optional SSO/connectors):

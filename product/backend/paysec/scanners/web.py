@@ -8,8 +8,9 @@ from __future__ import annotations
 import socket
 import ssl
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
+from .. import netguard
 from .base import Finding
 
 HEADERS = {
@@ -24,24 +25,35 @@ def _f(rule, sev, title, url, detail, fix, meaning="", impact=""):
     return Finding(rule, "HTTPS", sev, title, url, 0, detail, fix, meaning, impact, urlparse(url).hostname or url).finalise()
 
 
-def _tls_version_accepted(host, port, version) -> bool:
+def _tls_version_accepted(host, port, version, address) -> bool:
     try:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         ctx.minimum_version = version
         ctx.maximum_version = version
-        with socket.create_connection((host, port), timeout=6) as s, ctx.wrap_socket(s, server_hostname=host):
+        with socket.create_connection((address, port), timeout=6) as s, ctx.wrap_socket(s, server_hostname=host):
             return True
     except Exception:
         return False
 
 
-def scan_url(url: str) -> list[Finding]:
+def _request(method: str, url: str, headers: dict | None = None):
+    """One request, to the exact address that was checked. The certificate is still verified against the site's name."""
     import httpx
+    host, port, address = netguard.resolve(url)
+    u = httpx.URL(url)
+    with httpx.Client(timeout=10, verify=ssl.create_default_context(), trust_env=False, follow_redirects=False) as c:
+        r = c.request(method, u.copy_with(host=address), headers={**(headers or {}), "Host": u.netloc.decode()},
+                      extensions={"sni_hostname": host})
+    r.extensions["paysec_url"] = url
+    return r
+
+
+def scan_url(url: str) -> list[Finding]:
     out: list[Finding] = []
     u = urlparse(url if "://" in url else "https://" + url)
-    host, port = u.hostname, u.port or (443 if u.scheme == "https" else 80)
+    host, port, address = netguard.resolve(u.geturl())  # raises Blocked for internal addresses
 
     if u.scheme != "https":
         out.append(_f("WEB-001", "high", "Service offered over plain HTTP", url, "scheme=http",
@@ -50,7 +62,7 @@ def scan_url(url: str) -> list[Finding]:
         # Certificate
         try:
             ctx = ssl.create_default_context()
-            with socket.create_connection((host, port), timeout=8) as s, ctx.wrap_socket(s, server_hostname=host) as ss:
+            with socket.create_connection((address, port), timeout=8) as s, ctx.wrap_socket(s, server_hostname=host) as ss:
                 cert = ss.getpeercert()
                 proto = ss.version()
             exp = datetime.strptime(cert["notAfter"], "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
@@ -66,7 +78,7 @@ def scan_url(url: str) -> list[Finding]:
             return out
         for ver, name in ((ssl.TLSVersion.TLSv1, "TLS 1.0"), (ssl.TLSVersion.TLSv1_1, "TLS 1.1")):
             try:
-                if _tls_version_accepted(host, port, ver):
+                if _tls_version_accepted(host, port, ver, address):
                     out.append(_f("WEB-004", "high", f"Server accepts {name}", url, f"{name} handshake succeeded",
                                   "Disable TLS 1.0 and 1.1; allow TLS 1.2 and 1.3 only (PCI DSS 4.0, req. 4.2.1).",
                                   "Old TLS versions are accepted.", "Downgrade attacks on payment traffic."))
@@ -74,7 +86,11 @@ def scan_url(url: str) -> list[Finding]:
                 pass
 
     try:
-        r = httpx.get(url, timeout=10, follow_redirects=True, verify=True)
+        r = _request("GET", url)
+        for _ in range(5):  # follow redirects one at a time, checking where each one goes
+            if not r.is_redirect or not r.headers.get("location"):
+                break
+            r = _request("GET", urljoin(str(r.extensions["paysec_url"]), r.headers["location"]))
         h = {k.lower(): v for k, v in r.headers.items()}
         for name, (sev, title, fix) in HEADERS.items():
             if name not in h and not (name == "x-frame-options" and "frame-ancestors" in h.get("content-security-policy", "")):
@@ -90,12 +106,15 @@ def scan_url(url: str) -> list[Finding]:
             if "secure" not in lc or "httponly" not in lc:
                 out.append(_f("WEB-007", "medium", "Cookie without Secure/HttpOnly", url, c.split(";")[0][:60] + "; ...",
                               "Set Secure, HttpOnly and SameSite on session cookies."))
-        o = httpx.options(url, timeout=10, headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
+        o = _request("OPTIONS", url, headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
         acao = o.headers.get("access-control-allow-origin", "")
         if acao in ("*", "https://evil.example"):
             out.append(_f("WEB-008", "high" if o.headers.get("access-control-allow-credentials") == "true" else "medium",
                           "API allows cross-origin calls from any site", url, f"Access-Control-Allow-Origin: {acao}",
                           "Allow only the bank's own front-end origins.", "Any website can call this API.", "Customer data read cross-site."))
+    except netguard.Blocked as e:
+        out.append(_f("WEB-011", "low", "Redirect to an internal or restricted address, not followed", url, str(e)[:200],
+                      "Check why this site sends visitors there. The checks after the redirect were not run."))
     except Exception as e:
         out.append(_f("WEB-010", "low", "Could not fetch the URL", url, str(e)[:200], "Check reachability from the scanner host."))
     return out

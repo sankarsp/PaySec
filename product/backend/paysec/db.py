@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine, inspect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 DATA_DIR = os.environ.get("PAYSEC_DATA", os.path.expanduser("~/.paysec"))
@@ -55,6 +55,15 @@ class Application(Base):
     tier: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     scans = relationship("Scan", back_populates="application", cascade="all, delete-orphan")
+
+
+class AppAccess(Base):
+    """Who may see an application. Only needed for people without an oversight role."""
+    __tablename__ = "application_access"
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    given_by: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class Scan(Base):
@@ -146,7 +155,16 @@ class AuditLog(Base):
 
 
 def init_db():
+    upgrading = inspect(engine).has_table("applications") and not inspect(engine).has_table("application_access")
     Base.metadata.create_all(engine)
+    if upgrading:  # from before 1.2.0: keep access for people who already worked on an application
+        with SessionLocal() as db:
+            pairs = set(db.query(Scan.application_id, Scan.started_by).distinct())
+            pairs |= set(db.query(Finding.application_id, Event.user_id).join(Event, Event.finding_id == Finding.id).distinct())
+            for app_id, user_id in sorted(tuple(p) for p in pairs):
+                db.add(AppAccess(application_id=app_id, user_id=user_id, given_by="upgrade to 1.2.0"))
+            db.add(AuditLog(user="system", action="access_carried_over", detail=f"{len(pairs)} people-to-application links from past work"))
+            db.commit()
 
 
 def audit(db, user: str, action: str, detail: str = ""):

@@ -87,7 +87,8 @@ def is_text_file(p: Path) -> bool:
     return p.suffix.lower() in TEXT_EXT or p.name in TEXT_NAMES or p.name.startswith(".env")
 
 
-def walk_files(root: Path) -> Iterable[Path]:
+def walk_all(root: Path) -> Iterable[Path]:
+    """Every reviewable file, whatever its type. Symlinks and very large files are left out."""
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for f in filenames:
@@ -97,8 +98,11 @@ def walk_files(root: Path) -> Iterable[Path]:
                     continue
             except OSError:
                 continue
-            if is_text_file(p):
-                yield p
+            yield p
+
+
+def walk_files(root: Path) -> Iterable[Path]:
+    return (p for p in walk_all(root) if is_text_file(p))
 
 
 def read_text(p: Path) -> str | None:

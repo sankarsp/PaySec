@@ -39,7 +39,7 @@ footer{font-size:13px;color:var(--muted);padding:22px 0}
   <h1>A security tool has to be secure itself.</h1>
   <p class="lead">PaySec Review holds your source code and your list of weaknesses, so it has to be secure itself.
     This page sets out how it protects that information, how the product has been tested, and what is still planned.
-    Last updated 31 December 2026, version 1.1.0.</p>
+    Last updated 31 December 2026, version 1.2.0.</p>
 </section>
 
 <h2>Your code and findings stay with you</h2>
@@ -53,11 +53,11 @@ footer{font-size:13px;color:var(--muted);padding:22px 0}
 <h2>Built-in controls</h2>
 <div class="grid">
   <div class="card"><h3>Single sign-on</h3><p>Sign in with your company account (OpenID Connect: Microsoft Entra ID, Okta and others). Review roles come from your own groups.</p></div>
-  <div class="card"><h3>Segregation of duties</h3><p>One person cannot act in two roles on the same finding, and the server enforces it. Critical and High findings also need a final audit by the CISO before they close. An administrator cannot sign off without being given a review role, and role changes are logged.</p></div>
-  <div class="card"><h3>Role-based access</h3><p>Each person can only take the steps that belong to their role. Everyone with an account can view all applications, so give accounts only to people who need that view.</p></div>
+  <div class="card"><h3>Segregation of duties</h3><p>One person cannot act in two roles on the same finding, and the server enforces it. Critical and High findings also need a final audit by the CISO before they close. An administrator cannot see findings or sign off without being given a review role, and role changes are logged.</p></div>
+  <div class="card"><h3>Need-to-know access</h3><p>Testers, developers and viewers see only the applications they were given. The TISO, ITAO, CISO and ISO see all of them, for oversight. Every change to access is logged.</p></div>
   <div class="card"><h3>Audit trail</h3><p>Sign-ins, scans, sign-offs, reports and account changes are recorded with who and when. The product has no option to edit or delete entries. Finished scans and sign-offs can also be sent to Splunk or Microsoft Sentinel, so you keep a separate copy.</p></div>
-  <div class="card"><h3>Sealed scan sandbox</h3><p>Code under review is treated as hostile. In the Docker set-up, code scans run in a separate container with no network connection, read-only access to the code and no administrator rights. The code is read, never run.</p></div>
-  <div class="card"><h3>Scans need permission</h3><p>A scan will not start until the tester records who authorised it, the reference, and a confirmation. All of it is shown on the report. Live website checks are gentle: they look at certificates, encryption and settings, and never attack the site.</p></div>
+  <div class="card"><h3>Sealed scan sandbox</h3><p>Code under review is treated as hostile. In the Docker set-up, code scans run in a separate container with no network connection, read-only access to the code and no administrator rights. The code is read, never run. Comments or settings files inside the code cannot switch the scanners off, and each attempt is reported.</p></div>
+  <div class="card"><h3>Scans need permission</h3><p>A scan will not start until the tester records who authorised it, the reference, and a confirmation. All of it is shown on the report. Live website checks are gentle: they look at certificates, encryption and settings, and never attack the site. Internal addresses are refused unless your administrator allows them.</p></div>
 </div>
 
 <h2>Built for production</h2>
@@ -72,7 +72,7 @@ footer{font-size:13px;color:var(--muted);padding:22px 0}
 <table>
   <thead><tr><th>Check</th><th>What it involves</th><th>Status</th></tr></thead>
   <tbody>
-    <tr><td><strong>Automated tests</strong></td><td>15 tests on version 1.1.0. They cover finding known issues in a sample app, the full sign-off, false positives, separation of duties, fix deadlines, risk acceptance and licences.</td><td><span class="pill ok">Passed · Dec 2026</span></td></tr>
+    <tr><td><strong>Automated tests</strong></td><td>40 tests on version 1.2.0. They cover finding known issues in a sample app, the full sign-off, false positives, separation of duties, fix deadlines, who can see what, attempts to hide issues, and blocked internal addresses.</td><td><span class="pill ok">Passed · Dec 2026</span></td></tr>
     <tr><td><strong>Static analysis</strong></td><td>The server code was checked with Bandit, an open-source security checker. It reported no high-severity issues.</td><td><span class="pill ok">Done · Dec 2026</span></td></tr>
     <tr><td><strong>Dependency check</strong></td><td>No known vulnerabilities in the open-source packages the web app and server use directly. Two packages that come with the Semgrep scanner have known issues; we are tracking the updates. Open-source licences are listed.</td><td><span class="pill ok">Done · Dec 2026</span></td></tr>
     <tr><td><strong>Independent penetration test</strong></td><td>An accredited external firm tests the product against OWASP ASVS Level 2. Customers can see the summary under NDA.</td><td><span class="pill plan">Planned</span></td></tr>

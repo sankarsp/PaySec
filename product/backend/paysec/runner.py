@@ -28,6 +28,9 @@ def check_path_allowed(path: str):
     real = os.path.realpath(os.path.expanduser(path))
     if SCAN_ROOTS and not any(real == os.path.realpath(r) or real.startswith(os.path.realpath(r) + os.sep) for r in SCAN_ROOTS):
         raise ValueError(f"Scanning is limited to: {', '.join(SCAN_ROOTS)}")
+    uploads = os.path.realpath(os.path.join(D.DATA_DIR, "uploads"))
+    if real == uploads or real.startswith(uploads + os.sep):  # code uploaded for other applications
+        raise ValueError("Uploaded code can't be scanned by folder. Upload it to its own application instead.")
     if not os.path.isdir(real):
         raise ValueError(f"Folder not found on the server: {path}")
     return real

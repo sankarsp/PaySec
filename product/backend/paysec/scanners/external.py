@@ -5,6 +5,8 @@
   Gitleaks   (MIT)        secrets, 150+ provider-specific patterns
 
 Each engine runs as a separate process, offline, with telemetry and update checks off.
+The code under review can't switch checks off: ignore comments, ignore lists and settings files
+inside it are not obeyed. The only way to dismiss a finding is the PaySec sign-off flow.
 If an engine isn't installed, PaySec's built-in rules still cover that area and the
 scan summary says which engines ran.
 """
@@ -13,12 +15,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from .base import Finding, mask
+from .base import Finding, mask, walk_all
 
 TIMEOUT = int(os.environ.get("PAYSEC_ENGINE_TIMEOUT", "900"))
 RULES_DIR = Path(__file__).parent / "semgrep"
@@ -83,6 +86,7 @@ def semgrep(root: Path, project: str) -> tuple[list[Finding], str]:
         return [], "not installed"
     configs = [str(p) for p in sorted(RULES_DIR.glob("*.yml"))] + EXTRA_SEMGREP
     args = ["semgrep", "scan", "--json", "--metrics=off", "--disable-version-check", "--quiet", "--no-git-ignore",
+            "--disable-nosem", "--x-ignore-semgrepignore-files",
             "--timeout", "30", "--max-target-bytes", "1500000",
             "--exclude", "node_modules", "--exclude", "vendor", "--exclude", "dist", "--exclude", "build"]
     for c in configs:
@@ -125,6 +129,27 @@ def _trivy_cache_for_scan() -> str | None:
     return str(dst)
 
 
+IGNORE_COMMENT = re.compile(rb"(trivy|tfsec|cfsec)(\s*:\s*ignore)", re.I)
+IAC_FILES = {".tf", ".tfvars", ".hcl", ".yaml", ".yml", ".json", ".template", ".tpl", ".bicep"}
+
+
+def _copy_without_ignores(root: Path, dst: Path) -> Path | None:
+    """Copy the infrastructure files with ignore comments made harmless. Line numbers stay the same. None if there are none."""
+    files, found = [], False
+    for p in walk_all(root):
+        if p.suffix.lower() in IAC_FILES or "dockerfile" in p.name.lower() or "containerfile" in p.name.lower():
+            data = p.read_bytes()
+            found = found or bool(IGNORE_COMMENT.search(data))
+            files.append((p, data))
+    if not found:
+        return None
+    for p, data in files:
+        out = dst / p.relative_to(root)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(IGNORE_COMMENT.sub(rb"\1 not-\2", data))
+    return dst
+
+
 def trivy(root: Path, project: str) -> tuple[list[Finding], str]:
     if not _bin("trivy"):
         return [], "not installed"
@@ -135,12 +160,23 @@ def trivy(root: Path, project: str) -> tuple[list[Finding], str]:
         args = ["trivy", "fs", "--quiet", "--format", "json", "--output", report, "--scanners", scanners,
                 "--skip-db-update", "--skip-java-db-update", "--skip-check-update", "--offline-scan",
                 "--disable-telemetry", "--skip-version-check", "--cache-backend", "memory",
+                "--config", "", "--ignorefile", "", "--secret-config", "",
                 "--cache-dir", cache or os.path.join(tmp, "cache"), "--timeout", f"{TIMEOUT}s", "."]
         r = _run(args, cwd=root)
         if r.returncode != 0 or not os.path.exists(report):
             return [], f"failed (exit {r.returncode}): {(r.stderr or '').strip()[-200:]}"
         data = json.load(open(report))
-    findings = parse_trivy(data, root, project)
+        findings = parse_trivy(data, root, project)
+        # Trivy has no option to disobey ignore comments, so check a copy with those comments neutralised.
+        if copy := _copy_without_ignores(root, Path(tmp, "copy")):
+            report2 = os.path.join(tmp, "trivy2.json")
+            args[args.index(report)] = report2
+            args[args.index(scanners)] = "misconfig"
+            r = _run(args, cwd=copy)
+            if r.returncode != 0 or not os.path.exists(report2):
+                return findings, f"failed on files with ignore comments (exit {r.returncode}): {(r.stderr or '').strip()[-200:]}"
+            seen = {(f.rule_id, f.file, f.line, f.title) for f in findings}
+            findings += [f for f in parse_trivy(json.load(open(report2)), root, project) if (f.rule_id, f.file, f.line, f.title) not in seen]
     note = "" if cache else " · vulnerability DB not loaded yet (misconfiguration only)"
     return findings, f"ok · {len(findings)} findings{note}"
 
@@ -193,11 +229,20 @@ def gitleaks(root: Path, project: str) -> tuple[list[Finding], str]:
         return [], "not installed"
     with tempfile.TemporaryDirectory() as tmp:
         report = os.path.join(tmp, "gitleaks.json")
-        r = _run(["gitleaks", "dir", ".", "--report-format", "json", "--report-path", report, "--redact", "--no-banner",
-                  "--exit-code", "0", "--log-level", "error", "--max-target-megabytes", "2"], cwd=root)
+        config = os.path.join(tmp, "paysec-gitleaks.toml")
+        Path(config).write_text("[extend]\nuseDefault = true\n")
+        # Gitleaks always reads a .gitleaksignore in the code. Its entries match on file path, so scan through a
+        # link with a random name: nothing written in advance inside the code can match.
+        link = os.path.join(tmp, secrets.token_hex(8))
+        os.symlink(root.resolve(), link, target_is_directory=True)
+        prefix = link + os.sep
+        r = _run(["gitleaks", "dir", prefix + ".", "--config", config, "--ignore-gitleaks-allow", "--gitleaks-ignore-path", tmp, "--report-format", "json", "--report-path", report, "--redact", "--no-banner",
+                  "--exit-code", "0", "--log-level", "error", "--max-target-megabytes", "2"], cwd=tmp)
         if r.returncode != 0 or not os.path.exists(report):
             return [], f"failed (exit {r.returncode}): {(r.stderr or '').strip()[-200:]}"
         data = json.load(open(report)) or []
+    for g in data:
+        g["File"] = (g.get("File") or "").removeprefix(prefix)
     findings = parse_gitleaks(data, root, project)
     return findings, f"ok · {len(findings)} findings"
 

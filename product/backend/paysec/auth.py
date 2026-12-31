@@ -62,9 +62,28 @@ def current_user(request: Request, db=Depends(get_db)) -> D.User:
     return u
 
 
+# These roles look across every application. Everyone else sees only the applications they were given.
+OVERSIGHT = {"tiso", "itao", "ciso", "iso"}
+
+
+def visible_apps(db, u: D.User) -> set[int] | None:
+    """Application ids this person may see. None means all of them."""
+    if OVERSIGHT & set(u.roles or []):
+        return None
+    return {i for (i,) in db.query(D.AppAccess.application_id).filter_by(user_id=u.id)}
+
+
+def check_app(db, u: D.User, application_id: int):
+    """Same answer whether the application doesn't exist or isn't theirs, so ids can't be probed."""
+    seen = visible_apps(db, u)
+    if (seen is not None and application_id not in seen) or not db.get(D.Application, application_id):
+        raise HTTPException(404, "Not found")
+
+
 def require(*roles):
+    """Admin gets no shortcut: administrators manage accounts and access, not reviews."""
     def dep(u: D.User = Depends(current_user)):
-        if "admin" in u.roles or any(r in u.roles for r in roles):
+        if any(r in u.roles for r in roles):
             return u
         raise HTTPException(403, "Your role can't do this")
     return dep
