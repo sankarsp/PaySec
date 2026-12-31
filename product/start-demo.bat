@@ -8,7 +8,7 @@ if not exist .venv (
   echo First run: installing PaySec Review, about a minute...
   py -3 -m venv .venv || python -m venv .venv
   .venv\Scripts\python -m pip install -q --upgrade pip
-  .venv\Scripts\python -m pip install -q .\backend
+  .venv\Scripts\python -m pip install -q --only-binary cryptography .\backend
   echo Adding the Semgrep data-flow engine, optional...
   .venv\Scripts\python -m pip install -q "semgrep>=1.190" || echo Semgrep could not be installed here; built-in rules will be used.
 )

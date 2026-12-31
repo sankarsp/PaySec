@@ -9,7 +9,7 @@ if [[ ! -d .venv ]]; then
   echo "First run: installing PaySec Review (about a minute)..."
   python3 -m venv .venv
   .venv/bin/pip install -q --upgrade pip
-  .venv/bin/pip install -q ./backend
+  .venv/bin/pip install -q --only-binary cryptography ./backend
   echo "Adding the Semgrep data-flow engine (optional)..."
   .venv/bin/pip install -q "semgrep>=1.190" || echo "Semgrep could not be installed here; PaySec's built-in rules will be used."
 fi
