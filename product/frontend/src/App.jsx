@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { api, ROLE_LABEL } from "./api.js";
-import { Dashboard, Applications, NewScan, Findings, Queue, Reports, Settings, Audit } from "./pages.jsx";
+import { Dashboard, Applications, NewScan, Findings, Queue, Reports, Settings, Audit, WebTests } from "./pages.jsx";
 import Tour from "./Tour.jsx";
 
 const Shield = () => (
@@ -8,7 +8,7 @@ const Shield = () => (
 );
 
 const NAV = [
-  ["dashboard", "Dashboard"], ["queue", "My queue"], ["findings", "Findings"], ["scan", "New scan"],
+  ["dashboard", "Dashboard"], ["queue", "My queue"], ["findings", "Findings"], ["scan", "New scan"], ["webtests", "Web & API tests"],
   ["apps", "Applications"], ["reports", "Reports"], ["audit", "Audit log"], ["settings", "Settings"],
 ];
 
@@ -75,7 +75,7 @@ export default function App() {
   const switchTo = async (username, quiet) => { const u = await api("/auth/demo-switch", { method: "POST", body: { username } }); setMe(u); if (!quiet) say("Switched person"); return u; };
   const logout = async () => { await api("/auth/logout", { method: "POST" }); setMe(null); };
   const props = { me, go, param, say, refreshQueue };
-  const P = { dashboard: Dashboard, apps: Applications, scan: NewScan, findings: Findings, queue: Queue, reports: Reports, settings: Settings, audit: Audit }[page] || Dashboard;
+  const P = { dashboard: Dashboard, apps: Applications, scan: NewScan, webtests: WebTests, findings: Findings, queue: Queue, reports: Reports, settings: Settings, audit: Audit }[page] || Dashboard;
 
   return (
     <div className="shell">

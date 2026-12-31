@@ -132,6 +132,19 @@ class Event(Base):
     finding = relationship("Finding", back_populates="events")
 
 
+class WebTest(Base):
+    """The result of one topic on the web and API test checklist, for one application."""
+    __tablename__ = "web_tests"
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id"), primary_key=True)
+    topic: Mapped[str] = mapped_column(String(40), primary_key=True)
+    status: Mapped[str] = mapped_column(String(10), default="todo")
+    note: Mapped[str] = mapped_column(Text, default="")
+    tester: Mapped[str] = mapped_column(String(200), default="")
+    authorised_by: Mapped[str] = mapped_column(String(200), default="")
+    authorisation_ref: Mapped[str] = mapped_column(String(200), default="")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class Suppression(Base):
     __tablename__ = "suppressions"
     id: Mapped[int] = mapped_column(primary_key=True)

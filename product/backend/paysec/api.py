@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import selectinload
 
-from . import areas, auth, db as D, integrations, licence, netguard, report, runner, sla, triage, workflow
+from . import areas, auth, db as D, integrations, licence, netguard, report, runner, sla, triage, webtests, workflow
 from .auth import current_user, get_db, require
 from .engine import ALL_CHECKS, to_sarif
 from .scanners import external, rules
@@ -456,6 +456,54 @@ class ManualIn(BaseModel):
     authorised_by: str = Field(min_length=3, max_length=200)
     authorisation_ref: str = Field(min_length=2, max_length=200)
     confirm_authorised: bool
+    topic: str = ""   # set when it was found while working through the web and API checklist
+
+
+def web_tests(db, application_id: int) -> list[dict]:
+    rows = {r.topic: r for r in db.query(D.WebTest).filter_by(application_id=application_id)}
+    out = []
+    for t in webtests.as_dicts():
+        r = rows.get(t["key"])
+        st = r.status if r else "todo"
+        out.append({**t, "status": st, "status_label": webtests.STATUSES[st], "note": r.note if r else "", "tester": r.tester if r else "",
+                    "authorised_by": r.authorised_by if r else "", "authorisation_ref": r.authorisation_ref if r else "", "at": r.at if r else None})
+    return out
+
+
+def _save_web_test(db, u, application_id: int, topic: str, status: str, note: str, by: str, ref: str):
+    r = db.get(D.WebTest, (application_id, topic)) or D.WebTest(application_id=application_id, topic=topic)
+    r.status, r.note, r.tester, r.authorised_by, r.authorisation_ref, r.at = status, note, u.name, by, ref, D.now()
+    db.add(r)
+    D.audit(db, u.username, "web_test_recorded", f"application #{application_id} {topic}: {status} authorised by {by} ({ref})")
+
+
+@app.get("/api/applications/{aid}/web-tests")
+def get_web_tests(aid: int, u=Depends(current_user), db=Depends(get_db)):
+    auth.check_app(db, u, aid)
+    return web_tests(db, aid)
+
+
+class WebTestIn(BaseModel):
+    status: str
+    note: str = Field(default="", max_length=2000)
+    authorised_by: str = Field(default="", max_length=200)
+    authorisation_ref: str = Field(default="", max_length=200)
+
+
+@app.put("/api/applications/{aid}/web-tests/{topic}")
+def set_web_test(aid: int, topic: str, body: WebTestIn, u=Depends(require("pentester")), db=Depends(get_db)):
+    auth.check_app(db, u, aid)
+    if topic not in webtests.KEYS or body.status not in ("todo", "pass", "na"):
+        raise HTTPException(400, "Choose a result. If you found a problem, add it as a finding.")
+    if body.status != "todo" and len(body.note.strip()) < 10:
+        raise HTTPException(400, "Say what you tried, or why it does not apply. An auditor will read this.")
+    if body.status == "pass" and (len(body.authorised_by.strip()) < 3 or len(body.authorisation_ref.strip()) < 2):
+        raise HTTPException(400, "Fill in who authorised the testing, and the reference.")
+    if _has_secret(body.note):
+        raise HTTPException(400, SECRET_MSG)
+    _save_web_test(db, u, aid, topic, body.status, body.note.strip(), body.authorised_by.strip(), body.authorisation_ref.strip())
+    db.commit()
+    return web_tests(db, aid)
 
 
 REAL_SECRETS = [r for r in rules.SECRETS if r.id in ("SEC-001", "SEC-002", "SEC-003", "SEC-004", "SEC-005", "SEC-010")]
@@ -470,6 +518,13 @@ def _is_card(text: str) -> bool:
     return False
 
 
+SECRET_MSG = "This looks like it contains a real key or card number. Blank it out first, then save."
+
+
+def _has_secret(text: str) -> bool:
+    return any(r._re.search(text) for r in REAL_SECRETS) or _is_card(text)
+
+
 @app.post("/api/findings/manual")
 def add_manual_finding(body: ManualIn, u=Depends(require("pentester")), db=Depends(get_db)):
     """A problem found by hands-on testing. It goes straight to the TISO, with the same deadlines and sign-off as any other."""
@@ -479,8 +534,10 @@ def add_manual_finding(body: ManualIn, u=Depends(require("pentester")), db=Depen
     if not body.confirm_authorised:
         raise HTTPException(400, "Written authorisation from the system owner is required before testing.")
     text = "\n".join((body.title, body.location, body.evidence, body.meaning, body.impact, body.fix))
-    if any(r._re.search(text) for r in REAL_SECRETS) or _is_card(text):
-        raise HTTPException(400, "This looks like it contains a real key or card number. Blank it out first, then save.")
+    if _has_secret(text):
+        raise HTTPException(400, SECRET_MSG)
+    if body.topic and body.topic not in webtests.KEYS:
+        raise HTTPException(400, "Unknown checklist topic")
     s = db.query(D.Scan).filter_by(application_id=body.application_id, kind="manual").first()
     if not s:
         s = D.Scan(application_id=body.application_id, kind="manual", target="Hands-on testing", status="done", checks=[], started_by=u.id,
@@ -500,6 +557,8 @@ def add_manual_finding(body: ManualIn, u=Depends(require("pentester")), db=Depen
     s.summary = {"counts": {v: n.get(v, 0) for v in report.SEVS}, "projects": [{"name": "Hands-on testing", "types": ["By hand"], "files": 0}],
                  "project_order": ["Hands-on testing"], "seconds": 0, "engines": {}, "suppressed": []}
     s.finished_at = D.now()
+    if body.topic:
+        _save_web_test(db, u, body.application_id, body.topic, "issue", f"Finding #{f.id}: {f.title}", body.authorised_by, body.authorisation_ref)
     D.audit(db, u.username, "finding_added_by_hand", f"#{f.id} {body.area} {body.severity} authorised by {body.authorised_by} ({body.authorisation_ref})")
     db.commit()
     db.refresh(f)
@@ -667,7 +726,7 @@ def scan_report(sid: int, u=Depends(current_user), db=Depends(get_db)):
     s, fs, evs = _scan_bundle(db, u, sid)
     D.audit(db, u.username, "report_generated", f"scan {sid}")
     db.commit()
-    return report.render_report(s.application, s, fs, s.summary.get("suppressed", []), evs)
+    return report.render_report(s.application, s, fs, s.summary.get("suppressed", []), evs, web_tests(db, s.application_id))
 
 
 @app.get("/api/scans/{sid}/board", response_class=HTMLResponse)

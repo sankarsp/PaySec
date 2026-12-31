@@ -69,7 +69,7 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 
 ## Upgrading from 1.2.0 to 1.3.0
 
-No database change. New: findings can be added by hand, and the open-source check also looks for fake packages (`MAL-001` known fakes, `MAL-002` names that look like a copy of a popular package). A look-alike name is a warning to check, not proof.
+One table is added automatically (`web_tests`); nothing else changes. New: a checklist of 31 web and API attack types, seven more code checks (`SAST-ANY-010` to `012`, `SAST-PY-010`, `SAST-JS-010` to `012`), findings can be added by hand, and the open-source check also looks for fake packages (`MAL-001` known fakes, `MAL-002` names that look like a copy of a popular package). A look-alike name is a warning to check, not proof.
 
 ## Upgrading from 1.1.0 to 1.2.0
 

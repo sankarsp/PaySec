@@ -281,11 +281,54 @@ export function Findings({ me, param, say, refreshQueue }) {
   </>);
 }
 
+/* The 31 web and API attack types, tested by hand and recorded one by one. */
+const WT = { todo: ["Not tested", ""], pass: ["No issue", "ok"], issue: ["Issue found", "bad"], na: ["Does not apply", ""] };
+export function WebTests({ me, say, refreshQueue }) {
+  const [apps] = useLoad(() => api("/applications"));
+  const [appId, setAppId] = useState("");
+  const [rows, setRows] = useState(null);
+  const [auth, setAuth] = useState({ authorised_by: "", authorisation_ref: "" });
+  const [edit, setEdit] = useState(null); // { key, status, note }
+  const [issue, setIssue] = useState(null);
+  const [err, setErr] = useState("");
+  const [only, setOnly] = useState("");
+  const id = appId || (apps && apps[0] ? String(apps[0].id) : "");
+  const load = () => { if (id) api(`/applications/${id}/web-tests`).then((r) => { setRows(r); const last = r.filter((x) => x.authorised_by).sort((a, b) => (a.at < b.at ? 1 : -1))[0]; setAuth({ authorised_by: last?.authorised_by || "", authorisation_ref: last?.authorisation_ref || "" }); }); };
+  useEffect(() => { setRows(null); setEdit(null); load(); }, [id]); // eslint-disable-line
+  if (!apps) return <Loading />;
+  if (!apps.length) return <div className="card">You have not been given an application yet.</div>;
+  if (!rows) return <Loading />;
+  const can = me.roles.includes("pentester");
+  const n = (s) => rows.filter((r) => r.status === s).length;
+  const done = rows.length - n("todo");
+  const save = async () => { setErr(""); try { setRows(await api(`/applications/${id}/web-tests/${edit.key}`, { method: "PUT", body: { status: edit.status, note: edit.note, ...auth } })); setEdit(null); say("Result saved"); } catch (e) { setErr(e.message); } };
+  const shown = rows.filter((r) => !only || r.status === only);
+  return (<>
+    {issue && <AddFinding preset={{ application_id: id, area: issue.key === "authentication" ? "2FA" : "DAST & API", title: issue.name + ": ", topic: issue.key, ...auth }} onClose={() => setIssue(null)} onAdded={(f) => { setIssue(null); load(); refreshQueue(); say(`Finding #${f.id} sent to the TISO`); }} />}
+    <div className="card" style={{ marginBottom: 14 }}>
+      <div className="grid g3"><div><label htmlFor="wt-app">Application</label><select id="wt-app" value={id} onChange={(e) => setAppId(e.target.value)}>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+        {can && <><div><label htmlFor="wt-by">Testing authorised by</label><input id="wt-by" value={auth.authorised_by} onChange={(e) => setAuth({ ...auth, authorised_by: e.target.value })} placeholder="Name, title" /></div>
+          <div><label htmlFor="wt-ref">Authorisation reference</label><input id="wt-ref" value={auth.authorisation_ref} onChange={(e) => setAuth({ ...auth, authorisation_ref: e.target.value })} placeholder="Change, ticket or email" /></div></>}</div>
+      <p style={{ margin: "14px 0 6px" }}><b>{done} of {rows.length} done.</b> <span className="muted">{n("pass")} no issue · {n("issue")} with an issue · {n("na")} do not apply</span></p>
+      <div className="wt-bar" role="img" aria-label={`${done} of ${rows.length} done`}><i style={{ width: (100 * done) / rows.length + "%" }} /></div>
+      <p className="muted small">Test by hand, on a test system, and only with permission. The code scan helps with the ones marked "also scanned", but a result here means a person tried it.</p>
+      <select aria-label="Show" style={{ width: 220 }} value={only} onChange={(e) => setOnly(e.target.value)}><option value="">Show all</option>{Object.entries(WT).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</select></div>
+    {["Server side", "Browser side", "Advanced"].map((g) => { const list = shown.filter((r) => r.group === g); return list.length ? (<div className="card" key={g} style={{ marginBottom: 14 }}><h3>{g} <span className="muted small">{list.length}</span></h3><table className="wt"><tbody>
+      {list.map((r) => (<tr key={r.key}><td><b>{r.name}</b>{r.scanned && <span className="pill small" style={{ marginLeft: 8 }}>also scanned</span>}<div className="muted small">{r.try}</div>
+        {edit?.key === r.key ? (<div style={{ marginTop: 8 }}><label htmlFor="wt-note">{edit.status === "na" ? "Why it does not apply" : "What you tried, and what happened"}</label><textarea id="wt-note" rows="2" value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} />{err && <div className="err">{err}</div>}
+          <div className="row" style={{ marginTop: 8 }}><button className="btn sm" onClick={save}>Save result</button><button className="btn sm ghost" onClick={() => setEdit(null)}>Cancel</button></div></div>)
+          : r.note && <div className="small" style={{ marginTop: 4 }}>{r.note} <span className="muted">· {r.tester}, {fmt(r.at)}</span></div>}</td>
+        <td className="wt-s"><span className={"wt-r " + WT[r.status][1]}>{WT[r.status][0]}</span></td>
+        <td className="wt-b">{can && edit?.key !== r.key && <><button className="btn sm ghost" onClick={() => { setErr(""); setEdit({ key: r.key, status: "pass", note: r.status === "pass" ? r.note : "" }); }}>No issue</button><button className="btn sm ghost" onClick={() => setIssue(r)}>Issue found</button><button className="btn sm ghost" onClick={() => { setErr(""); setEdit({ key: r.key, status: "na", note: r.status === "na" ? r.note : "" }); }}>Does not apply</button></>}</td></tr>))}
+    </tbody></table></div>) : null; })}
+  </>);
+}
+
 /* A problem found by hand. Goes straight to the TISO. */
-function AddFinding({ onClose, onAdded }) {
+function AddFinding({ onClose, onAdded, preset }) {
   const [apps] = useLoad(() => api("/applications"));
   const [settings] = useLoad(() => api("/settings"));
-  const [v, setV] = useState({ application_id: "", area: "", severity: "", title: "", location: "", evidence: "", impact: "", fix: "", authorised_by: "", authorisation_ref: "", confirm_authorised: false });
+  const [v, setV] = useState({ application_id: "", area: "", severity: "", title: "", location: "", evidence: "", impact: "", fix: "", authorised_by: "", authorisation_ref: "", confirm_authorised: false, ...preset });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   if (!apps || !settings) return null;

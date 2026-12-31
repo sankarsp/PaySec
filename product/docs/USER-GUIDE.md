@@ -42,6 +42,7 @@ The fix clock starts when the TISO confirms the issue and stops when the re-test
 - **See what's waiting on you:** My queue.
 - **Find something:** Findings → filter by scan, severity, area or status, or search.
 - **Add a finding by hand:** as a Pen tester, open **Findings** → **Add a finding by hand**. Use it for the areas a scanner can't test: DAST & API, 2FA, Data localization, Runtime, On-prem and Legacy. It goes straight to the TISO with the same deadlines and sign-off, and stays with the application when you scan again. Real keys and card numbers are refused.
+- **Test the web app and its APIs by hand:** open **Web & API tests**. It lists 31 attack types. For each one, record *No issue* (with what you tried), *Issue found* (opens the finding form) or *Does not apply* (with the reason). The results go into the assessment report. The topic names follow the public list at https://portswigger.net/web-security/all-topics, which also has free lessons. PaySec Review is not connected with PortSwigger.
 - **See what is covered:** **New scan** → **All 19 review areas**.
 - **Raise a ticket:** open a finding → Create Jira issue / ServiceNow ticket (if your admin has connected them).
 - **Reports:** Reports → Assessment report (Print / Save PDF), Board summary, SBOM, SARIF, CSV.
