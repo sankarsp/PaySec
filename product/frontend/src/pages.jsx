@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { PieChart, Pie, Cell, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, LineChart, Line, CartesianGrid } from "recharts";
-import { api, SEVS, SEV_COL, ROLE_LABEL, CHECK_LABEL, ACTION_UI, fmt } from "./api.js";
+import { api, SEVS, SEV_COL, ROLE_LABEL, CHECK_LABEL, ACTION_UI, fmt, day } from "./api.js";
 
 const Sev = ({ s }) => <span className={"sev " + s}>{s}</span>;
 const ENGINE_NAME = { paysec: "PaySec rules", semgrep: "Semgrep", trivy: "Trivy", gitleaks: "Gitleaks" };
@@ -8,6 +8,13 @@ const EngineTag = ({ e, dataflow }) => <span className="pill" title={dataflow ? 
 const EngineLine = ({ engines }) => !engines || !Object.keys(engines).length ? null : (
   <div className="small muted" style={{ margin: "6px 0" }}>Engines: PaySec rules · {Object.entries(engines).map(([k, v]) => `${ENGINE_NAME[k] || k} ${v.startsWith("ok") ? "✓" : "— " + v}`).join(" · ")}</div>);
 const Status = ({ f }) => <span className={"pill " + f.status}>{f.status_label}</span>;
+const Due = ({ c }) => {
+  if (!c) return <span className="muted">—</span>;
+  if (c.state === "met") return <span className="ok small">✓ Fixed on time</span>;
+  if (c.state === "missed") return <span className="err small">Fixed late</span>;
+  const n = Math.abs(c.days_left), d = n === 1 ? "working day" : "working days";
+  return <div className={"due " + c.state}><b>{day(c.due)}</b><div className="small">{c.stage} · {c.state === "overdue" ? (n ? `${n} ${d} late` : "late") : c.days_left === 0 ? "due today" : `${n} ${d} left`}</div></div>;
+};
 const Loading = () => <div className="card muted">Loading…</div>;
 const useLoad = (fn, deps = []) => {
   const [d, setD] = useState(null);
@@ -26,9 +33,9 @@ export function Dashboard({ go }) {
   const total = sevData.reduce((a, b) => a + b.value, 0);
   const st = d.status;
   const funnel = [
-    { step: "Awaiting review", n: st.new }, { step: "With Dev", n: st.reported }, { step: "Re-test", n: st.fixed },
-    { step: "TISO", n: st.retest_passed }, { step: "ITAO", n: st.tiso_approved }, { step: "Closed", n: st.closed },
-    { step: "FP review", n: st.fp_proposed + st.fp_tiso_approved }, { step: "Dismissed", n: st.dismissed },
+    { step: "Awaiting review", n: st.new }, { step: "TISO confirms", n: st.reported }, { step: "With Dev", n: st.confirmed }, { step: "Re-test", n: st.fixed },
+    { step: "TISO approves", n: st.retest_passed }, { step: "ITAO", n: st.tiso_approved }, { step: "CISO audit", n: st.itao_signed }, { step: "Closed", n: st.closed },
+    { step: "Risk accepted", n: st.ra_raised + st.ra_accepted + st.risk_accepted }, { step: "FP review", n: st.fp_proposed + st.fp_tiso_approved }, { step: "Dismissed", n: st.dismissed },
   ];
   if (!d.latest_scans.length)
     return (<div className="card" style={{ textAlign: "center", padding: 40 }}>
@@ -41,6 +48,13 @@ export function Dashboard({ go }) {
       <div className="card kpi high"><b>{d.severity.high}</b><span>High</span></div>
       <div className="card kpi"><b>{d.open}</b><span>Open in sign-off workflow</span></div>
       <div className="card kpi ok"><b>{d.closed}</b><span>Fixed, re-tested and signed off</span></div>
+    </div>
+    <div className="card slabar" style={{ marginBottom: 14 }} data-tour="sla">
+      <div><h3>Deadlines</h3><div className="sub">Working days, from TISO confirmation to a passed re-test</div></div>
+      <button className={"slabox" + (d.sla.overdue ? " bad" : "")} onClick={() => go("findings", "status=overdue")}><b>{d.sla.overdue}</b> overdue</button>
+      <div className="slabox"><b>{d.sla.due_soon}</b> due within 2 days</div>
+      <div className="slabox"><b>{d.sla.fixed_total ? Math.round((100 * d.sla.fixed_on_time) / d.sla.fixed_total) + "%" : "—"}</b> fixed on time</div>
+      <div className="slabox"><b>{d.sla.risk_accepted}</b> risk accepted</div>
     </div>
     <div className="grid g3" style={{ marginBottom: 14 }}>
       <div className="card"><h3>Confirmed findings by severity</h3><div className="sub">{d.raised} raised · {d.dismissed} dismissed as false positives</div>
@@ -62,9 +76,9 @@ export function Dashboard({ go }) {
         <table><thead><tr><th>Project</th><th>Risk</th><th>Crit</th><th>High</th><th>Med</th><th>Low</th></tr></thead><tbody>
           {d.projects.map((p) => (<tr key={p.project}><td><b>{p.project}</b></td><td>{p.risk}</td><td>{p.critical}</td><td>{p.high}</td><td>{p.medium}</td><td>{p.low}</td></tr>))}
         </tbody></table></div>
-      <div className="card"><h3>Sign-off pipeline</h3><div className="sub">Pen tester → Dev → Re-test → TISO → ITAO</div>
-        <ResponsiveContainer width="100%" height={230}><BarChart data={funnel}>
-          <XAxis dataKey="step" tick={{ fontSize: 11 }} interval={0} angle={-20} textAnchor="end" height={50} /><YAxis allowDecimals={false} /><Tooltip />
+      <div className="card"><h3>Sign-off pipeline</h3><div className="sub">Pen tester → TISO → Dev → Re-test → TISO → ITAO → CISO (Critical and High)</div>
+        <ResponsiveContainer width="100%" height={250}><BarChart data={funnel}>
+          <XAxis dataKey="step" tick={{ fontSize: 11 }} interval={0} angle={-30} textAnchor="end" height={78} /><YAxis allowDecimals={false} /><Tooltip />
           <Bar dataKey="n" name="Findings" fill="#c9a227" radius={[4, 4, 0, 0]} />
         </BarChart></ResponsiveContainer></div>
     </div>
@@ -216,22 +230,23 @@ export function Findings({ me, param, say, refreshQueue }) {
       <select value={f.scan_id} onChange={(e) => setF({ ...f, scan_id: e.target.value })}>{scans.map((s) => <option key={s.id} value={s.id}>Scan #{s.id} · {s.application} · {s.status}</option>)}</select>
       <select value={f.severity} onChange={(e) => setF({ ...f, severity: e.target.value })}><option value="">All severities</option>{SEVS.map((s) => <option key={s}>{s}</option>)}</select>
       <select value={f.area} onChange={(e) => setF({ ...f, area: e.target.value })}><option value="">All areas</option>{["SAST", "Passwords", "Third-party", "Cloud", "Container", "GitHub", "Mobile", "HTTPS", ...areas].filter((v, i, a) => a.indexOf(v) === i).map((a) => <option key={a}>{a}</option>)}</select>
-      <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">All statuses</option><option value="open">Open in workflow</option><option value="new">Awaiting review</option><option value="closed">Closed</option><option value="dismissed">Dismissed</option></select>
+      <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">All statuses</option><option value="open">Open in workflow</option><option value="overdue">Overdue</option><option value="itao_signed">Awaiting CISO final audit</option><option value="risk_accepted">Risk accepted</option><option value="new">Awaiting review</option><option value="closed">Closed</option><option value="dismissed">Dismissed</option></select>
       <input placeholder="Search title, file, project" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} style={{ flex: 1 }} />
     </div>
-    <div className="card" style={{ padding: 0 }}><table><thead><tr><th>Severity</th><th>Finding</th><th>Project · location</th><th>Area</th><th>Status</th></tr></thead><tbody>
-      {!rows ? <tr><td colSpan="5" className="muted">Loading…</td></tr> : shown.map((r) => (
+    <div className="card" style={{ padding: 0 }}><table><thead><tr><th>Severity</th><th>Finding</th><th>Project · location</th><th>Area</th><th>Status</th><th>Deadline</th></tr></thead><tbody>
+      {!rows ? <tr><td colSpan="6" className="muted">Loading…</td></tr> : shown.map((r) => (
         <tr key={r.id} className="click" onClick={() => setOpen(r.id)}><td><Sev s={r.severity} /></td><td><b>{r.title}</b></td>
-          <td><div>{r.project}</div><div className="mono muted">{r.file}{r.line ? ":" + r.line : ""}</div></td><td>{r.area}</td><td><Status f={r} /></td></tr>))}
-      {rows && !shown.length && <tr><td colSpan="5" className="muted">No findings match.</td></tr>}
+          <td><div>{r.project}</div><div className="mono muted">{r.file}{r.line ? ":" + r.line : ""}</div></td><td>{r.area}</td><td><Status f={r} /></td><td><Due c={r.clock} /></td></tr>))}
+      {rows && !shown.length && <tr><td colSpan="6" className="muted">No findings match.</td></tr>}
     </tbody></table></div>
     <p className="muted small">{shown.length} findings shown.</p>
     {open && <FindingDrawer id={open} me={me} onClose={() => setOpen(null)} onChange={() => { load(); refreshQueue(); }} say={say} />}
   </>);
 }
 
-const REAL = ["new", "reported", "fixed", "retest_passed", "tiso_approved", "closed"];
-const REAL_L = ["Pen tester identifies", "Dev fixes", "Pen tester re-tests", "TISO approves", "ITAO closes"];
+const REAL = ["new", "reported", "confirmed", "fixed", "retest_passed", "tiso_approved", "itao_signed", "closed"];
+const realSteps = (sev) => ["Pen tester identifies", "TISO confirms", "Dev fixes", "Pen tester re-tests", "TISO approves", "ITAO signs off", ...(["critical", "high"].includes(sev) ? ["CISO final audit"] : [])];
+const RISK = ["ra_raised", "ra_accepted", "risk_accepted"];
 
 function FindingDrawer({ id, me, onClose, onChange, say }) {
   const [f, setF] = useState(null);
@@ -239,6 +254,7 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
   const [pending, setPending] = useState(null);
   const [comment, setComment] = useState("");
   const [reason, setReason] = useState("");
+  const [until, setUntil] = useState("");
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
   useEffect(() => { api("/findings/" + id).then(setF); }, [id]);
@@ -246,19 +262,21 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
   const act = async (action) => {
     setErr("");
     const ui = ACTION_UI[action];
-    if ((ui.comment || ui.reason) && pending !== action) { setPending(action); setComment(""); setReason(""); return; }
+    if ((ui.comment || ui.reason) && pending !== action) { setPending(action); setComment(""); setReason(""); setUntil(""); return; }
     try {
-      const nf = await api(`/findings/${f.id}/action`, { method: "POST", body: { action, comment, reason } });
+      const nf = await api(`/findings/${f.id}/action`, { method: "POST", body: { action, comment, reason, until } });
       setF(nf); setPending(null); onChange(); say(ACTION_UI[action].label + " ✓");
     } catch (e) { setErr(e.message); }
   };
   const addNote = async () => { if (!note.trim()) return; setF(await api(`/findings/${f.id}/comment`, { method: "POST", body: { comment: note } })); setNote(""); };
   const ticket = async (system) => { try { const r = await api(`/findings/${f.id}/ticket`, { method: "POST", body: { system } }); setF({ ...f, ticket_ref: r.ticket }); say("Ticket " + r.ticket); } catch (e) { setErr(e.message); } };
   const isFp = f.status.startsWith("fp_") || f.status === "dismissed";
+  const isRisk = RISK.includes(f.status);
   const idx = REAL.indexOf(f.status);
-  const roleFor = { report: "pentester", mark_fixed: "dev", retest_pass: "pentester", retest_fail: "pentester", tiso_approve: "tiso", itao_close: "itao",
+  const roleFor = { report: "pentester", mark_fixed: "dev", retest_pass: "pentester", retest_fail: "pentester", tiso_approve: "tiso", itao_close: "itao", tiso_confirm: "tiso", ciso_close: "ciso", ciso_return: "ciso",
+    ra_raise: "tiso", ra_accept: "itao", ra_decline: "itao", ra_endorse: "iso", ra_refuse: "iso", ra_end: "tiso",
     fp_propose: "pentester", fp_approve: "tiso", fp_reject: "tiso", iso_endorse: "iso", iso_challenge: "iso" };
-  const waitingOn = { new: "pentester", reported: "dev", fixed: "pentester", retest_passed: "tiso", tiso_approved: "itao", fp_proposed: "tiso", fp_tiso_approved: "iso" }[f.status];
+  const waitingOn = { new: "pentester", reported: "tiso", confirmed: "dev", itao_signed: "ciso", ra_raised: "itao", ra_accepted: "iso", fixed: "pentester", retest_passed: "tiso", tiso_approved: "itao", fp_proposed: "tiso", fp_tiso_approved: "iso" }[f.status];
   const integ = settings?.integrations || {};
   return (<>
     <div className="shade" onClick={onClose} />
@@ -273,18 +291,22 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
       <div className="card" style={{ background: "#f7fbf7", borderColor: "#cfe6d2" }}><b>How to fix</b><p style={{ margin: "6px 0 0" }}>{f.fix}</p></div>
 
       <div data-tour="drawer-flow"><h3 style={{ marginTop: 18 }}>Sign-off</h3>
-      {!isFp ? <div className="flow">{REAL_L.map((l, i) => <span key={l} className={f.status === "closed" || i < idx ? "done" : i === idx ? "now" : ""}>{l}</span>)}</div>
+      {isRisk ? <div className="flow">{["TISO raises", "ITAO accepts", "ISO endorses", "Risk accepted · time-limited"].map((l, i) => { const at = f.status === "risk_accepted" ? 9 : RISK.indexOf(f.status) + 1; return <span key={l} className={i < at ? "done" : i === at ? "now" : ""}>{l}</span>; })}</div>
+        : !isFp ? <div className="flow">{realSteps(f.severity).map((l, i) => <span key={l} className={f.status === "closed" || i < idx ? "done" : i === idx ? "now" : ""}>{l}</span>)}</div>
         : <div className="flow">{["Pen tester proposes", "TISO approves", ...(f.severity === "critical" ? ["ISO endorses"] : []), "Dismissed · on record"].map((l, i) => {
           const at = { fp_proposed: 1, fp_tiso_approved: 2, dismissed: 9 }[f.status];
           return <span key={l} className={i < at ? "done" : i === at ? "now" : ""}>{l}</span>; })}</div>}
       <div><Status f={f} />{waitingOn && <span className="muted small"> · waiting on the {ROLE_LABEL[waitingOn]}</span>}</div>
-      {f.fp_reason && <p className="small"><b>False-positive reason:</b> {f.fp_reason} — {f.fp_evidence}</p>}</div>
+      {f.clock && <div className="duebox"><Due c={f.clock} />{f.clock.escalate_to && <div className="err small">Late: escalate to the {f.clock.escalate_to}</div>}{f.clock.fix?.fixed && f.clock.stage === "Sign-offs" && <div className={"small " + (f.clock.fix.met ? "ok" : "err")}>Fix {f.clock.fix.met ? "made its deadline" : "missed its deadline"} ({day(f.clock.fix.due)})</div>}</div>}
+      {isRisk && <p className="small"><b>Why the risk is accepted:</b> {f.extra.ra_reason} (until {day(f.extra.ra_until)})</p>}
+      {f.fp_reason && isFp && <p className="small"><b>False-positive reason:</b> {f.fp_reason} — {f.fp_evidence}</p>}</div>
 
       {f.actions.length > 0 ? (<div className="actionbox">
         <div className="small muted" style={{ marginBottom: 8 }}>You can act as <b>{ROLE_LABEL[roleFor[f.actions[0]]]}</b>:</div>
         <div className="row">{f.actions.map((a) => <button key={a} className={"btn sm " + (ACTION_UI[a].tone || "")} onClick={() => act(a)}>{ACTION_UI[a].label}</button>)}</div>
         {pending && (<div style={{ marginTop: 10 }}>
           {ACTION_UI[pending].reason && <><label>Reason</label><select value={reason} onChange={(e) => setReason(e.target.value)}><option value="">Choose…</option>{(settings?.fp_reasons || []).map((r) => <option key={r}>{r}</option>)}</select></>}
+          {ACTION_UI[pending].until && <><label>Accept the risk until (max {settings?.max_risk_days || 90} days)</label><input type="date" value={until} onChange={(e) => setUntil(e.target.value)} style={{ width: 200 }} /></>}
           <label>{ACTION_UI[pending].comment}</label><textarea value={comment} onChange={(e) => setComment(e.target.value)} />
           <div className="row" style={{ marginTop: 8 }}><button className="btn sm" onClick={() => act(pending)}>Submit: {ACTION_UI[pending].label}</button><button className="btn ghost sm" onClick={() => setPending(null)}>Cancel</button></div>
         </div>)}
@@ -313,9 +335,9 @@ export function Queue({ me, say, refreshQueue }) {
   if (!rows) return <Loading />;
   const acting = rows.filter((r) => r.status !== "new");
   const fresh = rows.filter((r) => r.status === "new");
-  const T = ({ list }) => (<table><thead><tr><th>Severity</th><th>Finding</th><th>Project</th><th>Status</th></tr></thead><tbody>
-    {list.map((r) => <tr key={r.id} className="click" onClick={() => setOpen(r.id)}><td><Sev s={r.severity} /></td><td><b>{r.title}</b><div className="mono muted">{r.file}:{r.line}</div></td><td>{r.project}</td><td><Status f={r} /></td></tr>)}
-    {!list.length && <tr><td colSpan="4" className="muted">Nothing waiting on you.</td></tr>}</tbody></table>);
+  const T = ({ list }) => (<table><thead><tr><th>Severity</th><th>Finding</th><th>Project</th><th>Status</th><th>Deadline</th></tr></thead><tbody>
+    {list.map((r) => <tr key={r.id} className="click" onClick={() => setOpen(r.id)}><td><Sev s={r.severity} /></td><td><b>{r.title}</b><div className="mono muted">{r.file}:{r.line}</div></td><td>{r.project}</td><td><Status f={r} /></td><td><Due c={r.clock} /></td></tr>)}
+    {!list.length && <tr><td colSpan="5" className="muted">Nothing waiting on you.</td></tr>}</tbody></table>);
   return (<>
     <p className="muted">Items waiting on you as {me.roles.map((r) => ROLE_LABEL[r]).join(", ")}.</p>
     <div className="card" style={{ padding: 0, marginBottom: 14 }}><h3 style={{ padding: "14px 16px 0" }}>Needs your sign-off ({acting.length})</h3><T list={acting} /></div>
@@ -371,6 +393,9 @@ export function Settings({ me, say }) {
       <tr><td>Jira</td><td><Yes v={s.integrations.jira} /></td></tr><tr><td>ServiceNow</td><td><Yes v={s.integrations.servicenow} /></td></tr>
       <tr><td>Splunk (HEC)</td><td><Yes v={s.integrations.splunk} /></td></tr><tr><td>Microsoft Sentinel</td><td><Yes v={s.integrations.sentinel} /></td></tr></tbody></table>
       <p className="small muted">Credentials are set by your administrator as server environment variables, never typed into the browser. See the operations guide.</p></div>
+    <div className="card" style={{ gridColumn: "span 2" }}><h3>Deadlines (SLA)</h3><table><thead><tr><th>Severity</th><th>TISO confirms within</th><th>Fixed and re-tested within</th><th>If late, goes to</th></tr></thead><tbody>
+      {SEVS.map((v) => <tr key={v}><td><Sev s={v} /></td><td>{s.sla.confirm[v]} working day{s.sla.confirm[v] > 1 ? "s" : ""}</td><td><b>{s.sla.fix[v]} working days</b></td><td>{s.sla.escalate[v]}</td></tr>)}</tbody></table>
+      <p className="small muted">Sign-offs after the re-test: {s.sla.signoff} working days in total. A failed re-test does not reset the clock. Weekends{s.sla.holidays.length ? ` and ${s.sla.holidays.length} listed holidays` : ""} don't count. Your administrator can change these on the server.</p></div>
     {users && <div className="card" style={{ gridColumn: "span 2" }}><h3>People and roles</h3>
       <table><thead><tr><th>Username</th><th>Name</th><th>Roles</th><th>Active</th></tr></thead><tbody>
         {users.map((u) => <tr key={u.id}><td>{u.username}</td><td>{u.name}</td><td>{u.roles.map((r) => ROLE_LABEL[r]).join(", ")}</td><td>{u.active ? "Yes" : "No"}</td></tr>)}</tbody></table>
@@ -386,7 +411,7 @@ export function Settings({ me, say }) {
 /* ------------------------------ Audit ------------------------------ */
 export function Audit({ me }) {
   const [rows, , err] = useLoad(() => api("/audit"));
-  if (err) return <div className="card">The audit log is available to the TISO, ISO, ITAO and Admin.</div>;
+  if (err) return <div className="card">The audit log is available to the TISO, ISO, ITAO, CISO and Admin.</div>;
   if (!rows) return <Loading />;
   return (<div className="card" style={{ padding: 0 }}><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead><tbody>
     {rows.map((r, i) => <tr key={i}><td>{fmt(r.at)}</td><td>{r.user}</td><td>{r.action}</td><td className="mono">{r.detail}</td></tr>)}</tbody></table></div>);

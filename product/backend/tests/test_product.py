@@ -62,10 +62,15 @@ def test_full_signoff_and_false_positive_flow():
         # Real issue: pen tester -> dev -> pen tester -> TISO -> ITAO
         assert c.post(f"/api/findings/{real['id']}/action", json={"action": "report"}).status_code == 200
         login(c, "dev")
+        assert c.post(f"/api/findings/{real['id']}/action", json={"action": "mark_fixed", "comment": "Too early"}).status_code == 409  # TISO confirms first
+        login(c, "tiso")
+        r = c.post(f"/api/findings/{real['id']}/action", json={"action": "tiso_confirm"}).json()
+        assert r["status"] == "confirmed" and r["clock"]["stage"] == "Fix and re-test" and r["clock"]["fix"]["days"] == 15
+        login(c, "dev")
         assert c.post(f"/api/findings/{real['id']}/action", json={"action": "mark_fixed", "comment": ""}).status_code == 409
         assert c.post(f"/api/findings/{real['id']}/action", json={"action": "mark_fixed", "comment": "Parameterised the query in PR 42"}).status_code == 200
         login(c, "priya")
-        assert c.post(f"/api/findings/{real['id']}/action", json={"action": "retest_fail", "comment": "Still injectable via sort param"}).json()["status"] == "reported"
+        assert c.post(f"/api/findings/{real['id']}/action", json={"action": "retest_fail", "comment": "Still injectable via sort param"}).json()["status"] == "confirmed"
         login(c, "dev")
         c.post(f"/api/findings/{real['id']}/action", json={"action": "mark_fixed", "comment": "Fixed sort param too"})
         login(c, "priya")
@@ -74,7 +79,17 @@ def test_full_signoff_and_false_positive_flow():
         c.post(f"/api/findings/{real['id']}/action", json={"action": "tiso_approve"})
         login(c, "itao")
         f = c.post(f"/api/findings/{real['id']}/action", json={"action": "itao_close"}).json()
-        assert f["status"] == "closed" and len(f["events"]) == 7
+        assert f["status"] == "itao_signed"  # a high also needs the CISO
+        login(c, "ciso")
+        assert c.post(f"/api/findings/{real['id']}/action", json={"action": "ciso_return", "comment": "Re-test log missing"}).json()["status"] == "retest_passed"
+        login(c, "tiso")
+        c.post(f"/api/findings/{real['id']}/action", json={"action": "tiso_approve"})
+        login(c, "itao")
+        c.post(f"/api/findings/{real['id']}/action", json={"action": "itao_close"})
+        assert c.post(f"/api/findings/{real['id']}/action", json={"action": "ciso_close"}).status_code == 409  # ITAO can't audit
+        login(c, "ciso")
+        f = c.post(f"/api/findings/{real['id']}/action", json={"action": "ciso_close"}).json()
+        assert f["status"] == "closed" and len(f["events"]) == 12 and f["clock"]["state"] == "met"
 
         # False positive on a critical needs TISO + ISO
         login(c, "priya")
@@ -110,14 +125,14 @@ def test_segregation_of_duties():
     with TestClient(app) as c:
         db = SessionLocal()
         if not db.query(User).filter_by(username="multi").first():
-            db.add(User(username="multi", name="Multi Role", roles=["pentester", "dev"], password_hash=auth.hash_password("demo")))
+            db.add(User(username="multi", name="Multi Role", roles=["pentester", "tiso"], password_hash=auth.hash_password("demo")))
             db.commit()
         db.close()
         login(c, "multi")
         fs = c.get("/api/findings?status=new").json()
         fid = fs[0]["id"]
         assert c.post(f"/api/findings/{fid}/action", json={"action": "report"}).status_code == 200
-        r = c.post(f"/api/findings/{fid}/action", json={"action": "mark_fixed", "comment": "fixed it myself"})
+        r = c.post(f"/api/findings/{fid}/action", json={"action": "tiso_confirm"})
         assert r.status_code == 409 and "Segregation" in r.json()["detail"]
 
 

@@ -49,7 +49,7 @@ Everything runs on your laptop. No internet is needed during the demo.
 - **Findings** → open **SQL injection (request data reaches a query)**. Point at **Found by Semgrep · data-flow · confirmed by PaySec rules**: "It traced the payment ID from the web request into the database query. That's proof, not a pattern match."
 - Then open **S3 bucket open to the public**.
 - Read out *What it means*, *Real impact*, *How to fix*. Note that secrets are masked in the code snippet.
-- Click **Confirm and report to TISO**.
+- Click **Report to TISO**.
 
 ## 7. The sign-off chain, live (4 min). This is the part that sells it.
 
@@ -57,10 +57,12 @@ Use the **Acting as** menu at the top right to switch people. On each step, open
 
 | Switch to | What to click | What to say |
 |---|---|---|
+| Tara Singh · TISO | **Confirm it is real** | "This starts the clock: 5 working days for a critical, 15 for a high." |
 | Diego Alvarez · Dev | **Mark as fixed** → "Moved bucket to private, PR 1234" | "Dev must say what changed." |
 | Priya Raman · Pen tester | **Re-test passed** (or **Re-test failed** to show it bounces back to Dev) | "Independent re-test." |
 | Tara Singh · TISO | **Approve the fix** | "First-line security approval." |
-| Ian Brooks · ITAO | **Final sign-off · close** | "Application owner closes it. Done, on the record." |
+| Ian Brooks · ITAO | **Final sign-off** | "The application owner signs off. A medium or low would close here." |
+| Karin Lind · CISO | **Pass final audit · close** | "Critical and high need the CISO's final audit. Done, on the record." |
 
 **Segregation of duties:** Say "One person can't sign two different roles on the same finding. The platform blocks it, and the report proves it."
 
