@@ -67,6 +67,10 @@ On the **Applications** page, a TISO, ITAO or administrator ticks who may see ea
 
 Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, for example `10.20.0.0/16,192.168.5.10`, and restart. List only what your testers are authorised to check.
 
+## Upgrading from 1.2.0 to 1.3.0
+
+No database change. New: findings can be added by hand, and the open-source check also looks for fake packages (`MAL-001` known fakes, `MAL-002` names that look like a copy of a popular package). A look-alike name is a warning to check, not proof.
+
 ## Upgrading from 1.1.0 to 1.2.0
 
 1. Take a backup. One table is added automatically (`application_access`); nothing else changes.

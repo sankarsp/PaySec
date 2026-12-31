@@ -256,7 +256,7 @@ public class Session {
     "mobile-app/src/storage.js": 'AsyncStorage.setItem("card_pin", pin);\nconst firebaseKey = "AIzaSyDEMO000000000000000000000000000000";\n',
     "mobile-app/package.json": '{"name": "wallet", "dependencies": {"axios": "0.26.0", "react-native": "0.68.0"}}\n',
     # ---------------- website ----------------
-    "website/package.json": '{"name": "website", "dependencies": {"express": "4.18.2"}}\n',
+    "website/package.json": '{"name": "website", "dependencies": {"express": "4.18.2", "lodahs": "1.0.0"}}\n',
     "website/public/app.js": 'document.getElementById("msg").innerHTML = location.hash.slice(1);\n',
 }
 

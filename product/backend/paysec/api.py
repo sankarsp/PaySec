@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import os
+import re
 import secrets
 from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
@@ -17,12 +18,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import selectinload
 
-from . import auth, db as D, integrations, licence, netguard, report, runner, sla, triage, workflow
+from . import areas, auth, db as D, integrations, licence, netguard, report, runner, sla, triage, workflow
 from .auth import current_user, get_db, require
 from .engine import ALL_CHECKS, to_sarif
-from .scanners import external
+from .scanners import external, rules
+from .scanners.base import Finding as RawFinding
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -194,10 +196,24 @@ def triage_questions(u=Depends(current_user)):
     return triage.QUESTIONS
 
 
+def latest_scan(db, application_id: int) -> D.Scan | None:
+    """The newest finished scan. Findings added by hand sit in their own record, used on its own only if nothing was scanned yet."""
+    q = db.query(D.Scan).filter_by(application_id=application_id, status="done").order_by(D.Scan.id.desc())
+    return q.filter(D.Scan.kind != "manual").first() or q.first()
+
+
+def with_manual(db, s: D.Scan) -> list[int]:
+    """This scan plus the findings added by hand, if it is the application's latest scan. A new scan never drops them."""
+    m = db.query(D.Scan).filter_by(application_id=s.application_id, kind="manual").first()
+    latest = latest_scan(db, s.application_id)
+    return [s.id, m.id] if m and m.id != s.id and latest and latest.id == s.id else [s.id]
+
+
 def app_out(db, a: D.Application):
-    last = db.query(D.Scan).filter_by(application_id=a.id, status="done").order_by(D.Scan.id.desc()).first()
+    last = latest_scan(db, a.id)
+    ids = with_manual(db, last) if last else []
     open_counts = Counter(f.severity for f in db.query(D.Finding).filter(D.Finding.application_id == a.id,
-                          D.Finding.status.in_(workflow.OPEN_STATUSES)).all() if last and f.scan_id == last.id)
+                          D.Finding.status.in_(workflow.OPEN_STATUSES)).all() if f.scan_id in ids)
     return {"id": a.id, "name": a.name, "description": a.description, "business_owner": a.business_owner, "triage": a.triage,
             "tier": a.tier, "created_at": a.created_at, "last_scan": last.id if last else None,
             "last_scan_at": last.finished_at if last else None, "open": {s: open_counts.get(s, 0) for s in report.SEVS}}
@@ -404,7 +420,8 @@ def list_findings(scan_id: int | None = None, application_id: int | None = None,
     if (seen := auth.visible_apps(db, u)) is not None:
         qq = qq.filter(D.Finding.application_id.in_(seen))
     if scan_id:
-        qq = qq.filter_by(scan_id=scan_id)
+        s = db.get(D.Scan, scan_id)
+        qq = qq.filter(D.Finding.scan_id.in_(with_manual(db, s) if s else [scan_id]))
     if application_id:
         qq = qq.filter_by(application_id=application_id)
     if status == "open":
@@ -424,6 +441,70 @@ def list_findings(scan_id: int | None = None, application_id: int | None = None,
     order = {s: i for i, s in enumerate(report.SEVS)}
     rows.sort(key=lambda f: (order[f.severity], f.project, f.file, f.line))
     return [finding_out(f) for f in rows]
+
+
+class ManualIn(BaseModel):
+    application_id: int
+    area: str
+    severity: str
+    title: str = Field(min_length=5, max_length=300)
+    location: str = Field(min_length=2, max_length=500)
+    evidence: str = Field(min_length=10, max_length=8000)
+    meaning: str = Field(default="", max_length=2000)
+    impact: str = Field(min_length=5, max_length=2000)
+    fix: str = Field(min_length=5, max_length=2000)
+    authorised_by: str = Field(min_length=3, max_length=200)
+    authorisation_ref: str = Field(min_length=2, max_length=200)
+    confirm_authorised: bool
+
+
+REAL_SECRETS = [r for r in rules.SECRETS if r.id in ("SEC-001", "SEC-002", "SEC-003", "SEC-004", "SEC-005", "SEC-010")]
+CARD_NUMBER = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
+
+
+def _is_card(text: str) -> bool:
+    for m in CARD_NUMBER.finditer(text):
+        d = [int(c) for c in m.group() if c.isdigit()][::-1]
+        if str(d[-1]) in "23456" and (sum(d[0::2]) + sum(sum(divmod(2 * x, 10)) for x in d[1::2])) % 10 == 0 and len(set(d)) > 1:
+            return True
+    return False
+
+
+@app.post("/api/findings/manual")
+def add_manual_finding(body: ManualIn, u=Depends(require("pentester")), db=Depends(get_db)):
+    """A problem found by hands-on testing. It goes straight to the TISO, with the same deadlines and sign-off as any other."""
+    auth.check_app(db, u, body.application_id)
+    if body.area not in areas.NAMES or body.severity not in report.SEVS:
+        raise HTTPException(400, "Choose an area and a severity.")
+    if not body.confirm_authorised:
+        raise HTTPException(400, "Written authorisation from the system owner is required before testing.")
+    text = "\n".join((body.title, body.location, body.evidence, body.meaning, body.impact, body.fix))
+    if any(r._re.search(text) for r in REAL_SECRETS) or _is_card(text):
+        raise HTTPException(400, "This looks like it contains a real key or card number. Blank it out first, then save.")
+    s = db.query(D.Scan).filter_by(application_id=body.application_id, kind="manual").first()
+    if not s:
+        s = D.Scan(application_id=body.application_id, kind="manual", target="Hands-on testing", status="done", checks=[], started_by=u.id,
+                   authorised_by=body.authorised_by, authorisation_ref=body.authorisation_ref, finished_at=D.now(), summary={})
+        db.add(s)
+        db.flush()
+    raw = RawFinding(f"HAND-{areas.NAMES.index(body.area) + 1:02d}", body.area, body.severity, body.title.strip(), body.location.strip(), 0,
+                     body.evidence.strip(), body.fix.strip(), body.meaning.strip(), body.impact.strip(), "Hands-on testing",
+                     extra={"engine": "manual", "tester": u.name, "authorised_by": body.authorised_by, "authorisation_ref": body.authorisation_ref}).finalise()
+    f = D.Finding(scan_id=s.id, application_id=s.application_id, status="reported", **{k: getattr(raw, k) for k in (
+        "project", "rule_id", "area", "severity", "title", "file", "line", "snippet", "fix", "meaning", "impact", "cwe", "fingerprint", "code_hash", "extra")})
+    db.add(f)
+    db.flush()
+    db.add(D.Event(finding_id=f.id, user_id=u.id, user_name=u.name, role="pentester", action="report", from_status="new", to_status="reported",
+                   comment="Found by hand"))
+    n = Counter(x for (x,) in db.query(D.Finding.severity).filter_by(scan_id=s.id))
+    s.summary = {"counts": {v: n.get(v, 0) for v in report.SEVS}, "projects": [{"name": "Hands-on testing", "types": ["By hand"], "files": 0}],
+                 "project_order": ["Hands-on testing"], "seconds": 0, "engines": {}, "suppressed": []}
+    s.finished_at = D.now()
+    D.audit(db, u.username, "finding_added_by_hand", f"#{f.id} {body.area} {body.severity} authorised by {body.authorised_by} ({body.authorisation_ref})")
+    db.commit()
+    db.refresh(f)
+    integrations.emit("finding_added", {"finding_id": f.id, "area": f.area, "severity": f.severity, "by": u.username})
+    return finding_out(f, u, full=True)
 
 
 @app.get("/api/findings/{fid}")
@@ -537,10 +618,10 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
     apps = [a for a in db.query(D.Application) if (seen is None or a.id in seen) and application_id in (None, 0, a.id)]
     latest = []
     for a in apps:
-        s = db.query(D.Scan).filter_by(application_id=a.id, status="done").order_by(D.Scan.id.desc()).first()
+        s = latest_scan(db, a.id)
         if s:
             latest.append(s)
-    ids = [s.id for s in latest]
+    ids = [i for s in latest for i in with_manual(db, s)]
     fs = db.query(D.Finding).options(selectinload(D.Finding.events)).filter(D.Finding.scan_id.in_(ids)).all() if ids else []
     clocks = [(f, c) for f in fs if (c := sla.clock(f))]
     judged = [c["fix"]["met"] for _, c in clocks if c["fix"] and c["fix"]["met"] is not None]
@@ -555,7 +636,7 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
         projects[f.project]["risk"] += report.W[f.severity]
         projects[f.project][f.severity] += 1
     trend = []
-    for s in db.query(D.Scan).filter(D.Scan.status == "done", D.Scan.application_id.in_([a.id for a in apps])).order_by(D.Scan.id).all()[-12:]:
+    for s in db.query(D.Scan).filter(D.Scan.status == "done", D.Scan.kind != "manual", D.Scan.application_id.in_([a.id for a in apps])).order_by(D.Scan.id).all()[-12:]:
         trend.append({"scan": s.id, "app": s.application.name, "at": s.finished_at, **s.summary.get("counts", {})})
     lic = licence.status()
     return {
@@ -576,7 +657,7 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
 # ---------------- reports & exports ----------------
 def _scan_bundle(db, u, sid):
     s = _scan(db, u, sid)
-    fs = db.query(D.Finding).options(selectinload(D.Finding.events)).filter_by(scan_id=sid).all()
+    fs = db.query(D.Finding).options(selectinload(D.Finding.events)).filter(D.Finding.scan_id.in_(with_manual(db, s))).all()
     evs = db.query(D.Event).filter(D.Event.finding_id.in_([f.id for f in fs])).order_by(D.Event.at).all() if fs else []
     return s, fs, evs
 
@@ -673,7 +754,7 @@ def settings(u=Depends(current_user)):
             "sso": {"enabled": auth.oidc_enabled(), "name": auth.OIDC["name"], "issuer": auth.OIDC["issuer"]},
             "sandbox": bool(runner.SANDBOX), "git_token": bool(os.environ.get("PAYSEC_GIT_TOKEN")), "scan_roots": runner.SCAN_ROOTS, "database": D.engine.url.get_backend_name(),
             "engines": external.available(), "roles": workflow.ROLES, "fp_reasons": workflow.FP_REASONS, "checks": ALL_CHECKS, "demo": DEMO,
-            "sla": sla.policy(), "max_risk_days": MAX_RISK_DAYS}
+            "areas": areas.as_dicts(), "sla": sla.policy(), "max_risk_days": MAX_RISK_DAYS}
 
 
 @app.get("/api/audit")

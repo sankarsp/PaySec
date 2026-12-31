@@ -39,7 +39,7 @@ textarea{min-height:70px}label{display:block;font-size:12.5px;font-weight:600;ma
 .filters{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}.filters>*{width:auto;min-width:140px}
 .tabs{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}.tab{border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 14px;cursor:pointer}
 .tab.on{background:var(--navy);color:#fff;border-color:var(--navy)}
-.checks{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.checks label{font-weight:400;display:flex;gap:8px;align-items:center;margin:0}.checks input{width:auto}
+.checks{display:grid;grid-template-columns:repeat(2,1fr);gap:10px 14px}.checks label{font-weight:400;display:flex;gap:8px;align-items:flex-start;margin:0}.checks .covers{display:block;font-weight:400}.checks b{font-weight:600}.areas{margin-top:16px}.areas>summary{cursor:pointer;font-weight:600}.areas td{padding:6px 8px;vertical-align:top}.checks input{width:auto}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(640px,100%);background:#fff;box-shadow:-12px 0 40px rgba(27,42,65,.18);z-index:20;overflow:auto;padding:22px 24px}
 .shade{position:fixed;inset:0;background:rgba(27,42,65,.25);z-index:19}
 .drawer h2{font-size:19px;margin:8px 0}.code{background:#0f1a2b;color:#e6edf7;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;overflow:auto}

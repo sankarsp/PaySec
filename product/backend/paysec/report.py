@@ -146,7 +146,7 @@ def _context(app, scan, findings, suppressed, events):
     for f in live:
         by_proj[f.project].append(f)
     projects = []
-    for name in scan.summary.get("project_order", list(by_proj)):
+    for name in dict.fromkeys([*scan.summary.get("project_order", []), *by_proj]):
         fs = by_proj.get(name, [])
         pc = Counter(f.severity for f in fs)
         projects.append(type("P", (), {"name": name, "findings": fs, "risk": sum(W[f.severity] for f in fs),
