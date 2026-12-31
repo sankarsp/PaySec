@@ -41,6 +41,9 @@ Missing: the demo page links to `media/paysec-review-demo.mp4` and `media/PaySec
 
 ## Change log
 
+**2026-12-31 · PaySec Review 1.3.0**
+- Findings can be added by hand, so all 19 review areas go through the sign-off. New checklist of 31 web and API attack types, with results in the report, and seven more code checks. New fake-package check. The scan screen lists what each check covers.
+
 **2026-12-31 · PaySec Review 1.2.0**
 - Code can't hide from the scanners, live checks refuse internal addresses, and people see only the applications they were given. See `product/docs/OPERATIONS.md` before upgrading.
 

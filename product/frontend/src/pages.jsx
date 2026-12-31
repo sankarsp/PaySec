@@ -3,7 +3,7 @@ import { PieChart, Pie, Cell, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, 
 import { api, SEVS, SEV_COL, ROLE_LABEL, CHECK_LABEL, ACTION_UI, fmt, day } from "./api.js";
 
 const Sev = ({ s }) => <span className={"sev " + s}>{s}</span>;
-const ENGINE_NAME = { paysec: "PaySec rules", semgrep: "Semgrep", trivy: "Trivy", gitleaks: "Gitleaks" };
+const ENGINE_NAME = { manual: "Hands-on testing", paysec: "PaySec rules", semgrep: "Semgrep", trivy: "Trivy", gitleaks: "Gitleaks" };
 const EngineTag = ({ e, dataflow }) => <span className="pill" title={dataflow ? "Traced from where input enters to where it is dangerous" : ""}>{ENGINE_NAME[e] || e}{dataflow ? " · data-flow" : ""}</span>;
 const EngineLine = ({ engines }) => !engines || !Object.keys(engines).length ? null : (
   <div className="small muted" style={{ margin: "6px 0" }}>Engines: PaySec rules · {Object.entries(engines).map(([k, v]) => `${ENGINE_NAME[k] || k} ${v.startsWith("ok") ? "✓" : "— " + v}`).join(" · ")}</div>);
@@ -160,6 +160,7 @@ function AccessPanel({ say }) {
 /* ------------------------------ New scan ------------------------------ */
 export function NewScan({ me, go, param, say }) {
   const [apps] = useLoad(() => api("/applications"));
+  const [settings] = useLoad(() => api("/settings"));
   const [kind, setKind] = useState("sample");
   const [appId, setAppId] = useState(param || "");
   const [target, setTarget] = useState("");
@@ -220,7 +221,10 @@ export function NewScan({ me, go, param, say }) {
       {kind === "url" && <><label>URL you are authorised to test</label><input className="mono" placeholder="https://api.staging.bank.internal" value={target} onChange={(e) => setTarget(e.target.value)} />
         <p className="muted small">Non-intrusive: TLS versions and certificate, security headers, cookies and CORS. No attack payloads or login attempts.</p></>}
       {kind !== "url" && <><h3 style={{ marginTop: 18 }}>2. Checks</h3><div className="checks">{Object.entries(CHECK_LABEL).map(([k, l]) => (
-        <label key={k}><input type="checkbox" checked={checks.includes(k)} onChange={(e) => setChecks(e.target.checked ? [...checks, k] : checks.filter((x) => x !== k))} />{l}</label>))}</div></>}
+        <label key={k}><input type="checkbox" checked={checks.includes(k)} onChange={(e) => setChecks(e.target.checked ? [...checks, k] : checks.filter((x) => x !== k))} /><span><b>{l}</b><span className="muted small covers">{(settings?.areas || []).filter((a) => a.check === k).map((a) => a.name).join(", ")}</span></span></label>))}</div></>}
+      {settings && <details className="areas"><summary>All {settings.areas.length} review areas, and how each is covered</summary>
+        <table><tbody>{settings.areas.map((a) => <tr key={a.name}><td><b>{a.name}</b></td><td>{a.how === "automated" ? (a.check === "url" ? "Automated · Live URL" : "Automated") : "By hand"}</td><td className="muted small">{a.covers}</td></tr>)}</tbody></table>
+        <p className="muted small">Areas tested by hand: open <b>Findings</b> and choose <b>Add a finding by hand</b>. It gets the same deadlines and sign-off.</p></details>}
     </div>
     <div className="card" data-tour="scan-auth">
       <h3>{kind === "url" ? "2" : "3"}. Written authorisation</h3>
@@ -241,20 +245,26 @@ function parseParam(p) { const o = {}; (p || "").split("&").forEach((kv) => { co
 
 export function Findings({ me, param, say, refreshQueue }) {
   const init = parseParam(param);
-  const [scans] = useLoad(() => api("/scans"));
+  const [scans, reloadScans] = useLoad(() => api("/scans"));
   const [f, setF] = useState({ scan_id: init.scan_id || "", severity: init.severity || "", area: init.area || "", status: init.status || "", q: "" });
   const [rows, setRows] = useState(null);
   const [open, setOpen] = useState(init.id || null);
+  const [adding, setAdding] = useState(false);
   useEffect(() => { if (scans && !f.scan_id && scans.find((s) => s.status === "done")) setF((x) => ({ ...x, scan_id: String(scans.find((s) => s.status === "done").id) })); }, [scans]); // eslint-disable-line
   const load = () => { if (!f.scan_id) return; const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString(); api("/findings?" + qs).then(setRows); };
   useEffect(load, [f.scan_id, f.severity, f.area, f.status]); // eslint-disable-line
   const shown = useMemo(() => (rows || []).filter((r) => !f.q || `${r.title} ${r.file} ${r.project}`.toLowerCase().includes(f.q.toLowerCase())), [rows, f.q]);
   const areas = useMemo(() => [...new Set((rows || []).map((r) => r.area))].sort(), [rows]);
   if (!scans) return <Loading />;
-  if (!scans.length) return <div className="card">No scans yet.</div>;
+  const added = (nf) => { setAdding(false); reloadScans(); load(); setOpen(nf.id); refreshQueue(); say("Added and sent to the TISO"); };
+  const add = me.roles.includes("pentester") && <button className="btn" onClick={() => setAdding(true)}>Add a finding by hand</button>;
+  const form = adding && <AddFinding onClose={() => setAdding(false)} onAdded={added} />;
+  if (!scans.length) return <><div className="card">No scans yet. {add}</div>{form}{open && <FindingDrawer id={open} me={me} onClose={() => setOpen(null)} onChange={refreshQueue} say={say} />}</>;
   return (<>
+    {form}
+    {add && <div className="row" style={{ marginBottom: 12 }}><span className="muted">Found something a scanner can't, such as a 2FA or mainframe issue?</span><div style={{ flex: 1 }} />{add}</div>}
     <div className="filters">
-      <select value={f.scan_id} onChange={(e) => setF({ ...f, scan_id: e.target.value })}>{scans.map((s) => <option key={s.id} value={s.id}>Scan #{s.id} · {s.application} · {s.status}</option>)}</select>
+      <select value={f.scan_id} onChange={(e) => setF({ ...f, scan_id: e.target.value })}>{scans.map((s) => <option key={s.id} value={s.id}>{s.kind === "manual" ? `Added by hand · ${s.application}` : `Scan #${s.id} · ${s.application} · ${s.status}`}</option>)}</select>
       <select value={f.severity} onChange={(e) => setF({ ...f, severity: e.target.value })}><option value="">All severities</option>{SEVS.map((s) => <option key={s}>{s}</option>)}</select>
       <select value={f.area} onChange={(e) => setF({ ...f, area: e.target.value })}><option value="">All areas</option>{["SAST", "Passwords", "Third-party", "Cloud", "Container", "GitHub", "Mobile", "HTTPS", ...areas].filter((v, i, a) => a.indexOf(v) === i).map((a) => <option key={a}>{a}</option>)}</select>
       <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">All statuses</option><option value="open">Open in workflow</option><option value="overdue">Overdue</option><option value="itao_signed">Awaiting CISO final audit</option><option value="risk_accepted">Risk accepted</option><option value="new">Awaiting review</option><option value="closed">Closed</option><option value="dismissed">Dismissed</option></select>
@@ -269,6 +279,84 @@ export function Findings({ me, param, say, refreshQueue }) {
     <p className="muted small">{shown.length} findings shown.</p>
     {open && <FindingDrawer id={open} me={me} onClose={() => setOpen(null)} onChange={() => { load(); refreshQueue(); }} say={say} />}
   </>);
+}
+
+/* The 31 web and API attack types, tested by hand and recorded one by one. */
+const WT = { todo: ["Not tested", ""], pass: ["No issue", "ok"], issue: ["Issue found", "bad"], na: ["Does not apply", ""] };
+export function WebTests({ me, say, refreshQueue }) {
+  const [apps] = useLoad(() => api("/applications"));
+  const [appId, setAppId] = useState("");
+  const [rows, setRows] = useState(null);
+  const [auth, setAuth] = useState({ authorised_by: "", authorisation_ref: "" });
+  const [edit, setEdit] = useState(null); // { key, status, note }
+  const [issue, setIssue] = useState(null);
+  const [err, setErr] = useState("");
+  const [only, setOnly] = useState("");
+  const id = appId || (apps && apps[0] ? String(apps[0].id) : "");
+  const load = () => { if (id) api(`/applications/${id}/web-tests`).then((r) => { setRows(r); const last = r.filter((x) => x.authorised_by).sort((a, b) => (a.at < b.at ? 1 : -1))[0]; setAuth({ authorised_by: last?.authorised_by || "", authorisation_ref: last?.authorisation_ref || "" }); }); };
+  useEffect(() => { setRows(null); setEdit(null); load(); }, [id]); // eslint-disable-line
+  if (!apps) return <Loading />;
+  if (!apps.length) return <div className="card">You have not been given an application yet.</div>;
+  if (!rows) return <Loading />;
+  const can = me.roles.includes("pentester");
+  const n = (s) => rows.filter((r) => r.status === s).length;
+  const done = rows.length - n("todo");
+  const save = async () => { setErr(""); try { setRows(await api(`/applications/${id}/web-tests/${edit.key}`, { method: "PUT", body: { status: edit.status, note: edit.note, ...auth } })); setEdit(null); say("Result saved"); } catch (e) { setErr(e.message); } };
+  const shown = rows.filter((r) => !only || r.status === only);
+  return (<>
+    {issue && <AddFinding preset={{ application_id: id, area: issue.key === "authentication" ? "2FA" : "DAST & API", title: issue.name + ": ", topic: issue.key, ...auth }} onClose={() => setIssue(null)} onAdded={(f) => { setIssue(null); load(); refreshQueue(); say(`Finding #${f.id} sent to the TISO`); }} />}
+    <div className="card" style={{ marginBottom: 14 }}>
+      <div className="grid g3"><div><label htmlFor="wt-app">Application</label><select id="wt-app" value={id} onChange={(e) => setAppId(e.target.value)}>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+        {can && <><div><label htmlFor="wt-by">Testing authorised by</label><input id="wt-by" value={auth.authorised_by} onChange={(e) => setAuth({ ...auth, authorised_by: e.target.value })} placeholder="Name, title" /></div>
+          <div><label htmlFor="wt-ref">Authorisation reference</label><input id="wt-ref" value={auth.authorisation_ref} onChange={(e) => setAuth({ ...auth, authorisation_ref: e.target.value })} placeholder="Change, ticket or email" /></div></>}</div>
+      <p style={{ margin: "14px 0 6px" }}><b>{done} of {rows.length} done.</b> <span className="muted">{n("pass")} no issue · {n("issue")} with an issue · {n("na")} do not apply</span></p>
+      <div className="wt-bar" role="img" aria-label={`${done} of ${rows.length} done`}><i style={{ width: (100 * done) / rows.length + "%" }} /></div>
+      <p className="muted small">Test by hand, on a test system, and only with permission. The code scan helps with the ones marked "also scanned", but a result here means a person tried it.</p>
+      <select aria-label="Show" style={{ width: 220 }} value={only} onChange={(e) => setOnly(e.target.value)}><option value="">Show all</option>{Object.entries(WT).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</select></div>
+    {["Server side", "Browser side", "Advanced"].map((g) => { const list = shown.filter((r) => r.group === g); return list.length ? (<div className="card" key={g} style={{ marginBottom: 14 }}><h3>{g} <span className="muted small">{list.length}</span></h3><table className="wt"><tbody>
+      {list.map((r) => (<tr key={r.key}><td><b>{r.name}</b>{r.scanned && <span className="pill small" style={{ marginLeft: 8 }}>also scanned</span>}<div className="muted small">{r.try}</div>
+        {edit?.key === r.key ? (<div style={{ marginTop: 8 }}><label htmlFor="wt-note">{edit.status === "na" ? "Why it does not apply" : "What you tried, and what happened"}</label><textarea id="wt-note" rows="2" value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} />{err && <div className="err">{err}</div>}
+          <div className="row" style={{ marginTop: 8 }}><button className="btn sm" onClick={save}>Save result</button><button className="btn sm ghost" onClick={() => setEdit(null)}>Cancel</button></div></div>)
+          : r.note && <div className="small" style={{ marginTop: 4 }}>{r.note} <span className="muted">· {r.tester}, {fmt(r.at)}</span></div>}</td>
+        <td className="wt-s"><span className={"wt-r " + WT[r.status][1]}>{WT[r.status][0]}</span></td>
+        <td className="wt-b">{can && edit?.key !== r.key && <><button className="btn sm ghost" onClick={() => { setErr(""); setEdit({ key: r.key, status: "pass", note: r.status === "pass" ? r.note : "" }); }}>No issue</button><button className="btn sm ghost" onClick={() => setIssue(r)}>Issue found</button><button className="btn sm ghost" onClick={() => { setErr(""); setEdit({ key: r.key, status: "na", note: r.status === "na" ? r.note : "" }); }}>Does not apply</button></>}</td></tr>))}
+    </tbody></table></div>) : null; })}
+  </>);
+}
+
+/* A problem found by hand. Goes straight to the TISO. */
+function AddFinding({ onClose, onAdded, preset }) {
+  const [apps] = useLoad(() => api("/applications"));
+  const [settings] = useLoad(() => api("/settings"));
+  const [v, setV] = useState({ application_id: "", area: "", severity: "", title: "", location: "", evidence: "", impact: "", fix: "", authorised_by: "", authorisation_ref: "", confirm_authorised: false, ...preset });
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!apps || !settings) return null;
+  const appId = v.application_id || (apps.length === 1 ? String(apps[0].id) : "");
+  const set = (k) => (e) => setV({ ...v, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
+  const ok = appId && v.area && v.severity && v.title.length > 4 && v.location.length > 1 && v.evidence.length > 9 && v.impact.length > 4 && v.fix.length > 4 && v.authorised_by.length > 2 && v.authorisation_ref.length > 1 && v.confirm_authorised;
+  const save = async () => { setErr(""); setBusy(true); try { onAdded(await api("/findings/manual", { method: "POST", body: { ...v, application_id: Number(appId) } })); } catch (e) { setErr(e.message); setBusy(false); } };
+  const hand = settings.areas.filter((a) => a.how !== "automated"), auto = settings.areas.filter((a) => a.how === "automated");
+  const covers = settings.areas.find((a) => a.name === v.area)?.covers;
+  return (<><div className="shade" onClick={onClose} /><div className="drawer" role="dialog" aria-label="Add a finding by hand">
+    <div className="row"><h2 style={{ margin: 0 }}>Add a finding by hand</h2><div style={{ flex: 1 }} /><button className="btn ghost sm" onClick={onClose}>Close</button></div>
+    <p className="muted small">For problems found by hands-on testing. It goes to the TISO, with the same deadlines and sign-off as any other finding.</p>
+    <div className="grid g3"><div><label htmlFor="mf-app">Application</label><select id="mf-app" value={appId} onChange={set("application_id")}><option value="">Choose…</option>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+      <div><label htmlFor="mf-area">Area</label><select id="mf-area" value={v.area} onChange={set("area")}><option value="">Choose…</option><optgroup label="Tested by hand">{hand.map((a) => <option key={a.name}>{a.name}</option>)}</optgroup><optgroup label="Also scanned automatically">{auto.map((a) => <option key={a.name}>{a.name}</option>)}</optgroup></select></div>
+      <div><label htmlFor="mf-sev">Severity</label><select id="mf-sev" value={v.severity} onChange={set("severity")}><option value="">Choose…</option>{SEVS.map((s) => <option key={s}>{s}</option>)}</select></div></div>
+    {covers && <p className="muted small" style={{ margin: "6px 0 0" }}>{covers}</p>}
+    <label htmlFor="mf-title">What is wrong</label><input id="mf-title" value={v.title} onChange={set("title")} placeholder="e.g. Payment approval API skips the 2FA step" />
+    <label htmlFor="mf-loc">Where</label><input id="mf-loc" value={v.location} onChange={set("location")} placeholder="e.g. POST /v1/payments/{id}/approve, or a server, job or screen name" />
+    <label htmlFor="mf-ev">Evidence: what you did and what happened</label><textarea id="mf-ev" rows="4" value={v.evidence} onChange={set("evidence")} />
+    <p className="muted small" style={{ margin: "4px 0 0" }}>Blank out real passwords, keys, card numbers and customer data.</p>
+    <label htmlFor="mf-im">Real impact if it goes wrong</label><textarea id="mf-im" rows="2" value={v.impact} onChange={set("impact")} />
+    <label htmlFor="mf-fix">How to fix it</label><textarea id="mf-fix" rows="2" value={v.fix} onChange={set("fix")} />
+    <div className="grid g2"><div><label htmlFor="mf-by">Testing authorised by</label><input id="mf-by" value={v.authorised_by} onChange={set("authorised_by")} placeholder="Name, title" /></div>
+      <div><label htmlFor="mf-ref">Authorisation reference</label><input id="mf-ref" value={v.authorisation_ref} onChange={set("authorisation_ref")} placeholder="Change, ticket or email" /></div></div>
+    <label className="q" style={{ fontWeight: 400 }}><input type="checkbox" checked={v.confirm_authorised} onChange={set("confirm_authorised")} />I confirm the system owner gave written authorisation for this testing.</label>
+    {err && <div className="err">{err}</div>}
+    <button className="btn gold" style={{ marginTop: 14 }} disabled={!ok || busy} onClick={save}>Save and send to the TISO</button>
+  </div></>);
 }
 
 const REAL = ["new", "reported", "confirmed", "fixed", "retest_passed", "tiso_approved", "itao_signed", "closed"];
@@ -314,7 +402,7 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
       <div className="row small" style={{ marginTop: 6 }} data-tour="drawer-found"><span className="muted">Found by</span><EngineTag e={f.extra?.engine || "paysec"} dataflow={f.extra?.dataflow} />
         {(f.extra?.confirmed_by || []).map((e) => <span key={e} className="row small"><span className="muted">· confirmed by</span><EngineTag e={e} /></span>)}</div>
       <div className="code" style={{ marginTop: 10 }}>{f.snippet}</div>
-      <div className="explain" data-tour="drawer-explain"><div><b>What it means</b>{f.meaning || "—"}</div><div><b>Real impact if it goes wrong</b>{f.impact || "—"}</div></div>
+      <div className="explain" data-tour="drawer-explain">{f.meaning && <div><b>What it means</b>{f.meaning}</div>}<div><b>Real impact if it goes wrong</b>{f.impact || "—"}</div></div>
       <div className="card" style={{ background: "#f7fbf7", borderColor: "#cfe6d2" }}><b>How to fix</b><p style={{ margin: "6px 0 0" }}>{f.fix}</p></div>
 
       <div data-tour="drawer-flow"><h3 style={{ marginTop: 18 }}>Sign-off</h3>
@@ -342,7 +430,7 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
 
       <div data-tour="drawer-record"><h3 style={{ marginTop: 18 }}>Record</h3>
       <div className="timeline">
-        <div><b>Raised by scanner</b><div className="muted small">fingerprint {f.fingerprint}</div></div>
+        <div><b>{f.extra?.engine === "manual" ? "Found by hands-on testing" : "Raised by scanner"}</b><div className="muted small">fingerprint {f.fingerprint}</div></div>
         {f.events.map((e, i) => (<div key={i}><b>{e.label}</b> · {e.user} <span className="muted">({e.role})</span><div className="muted small">{fmt(e.at)}</div>{e.comment && <div>“{e.comment}”</div>}</div>))}
       </div></div>
       <div className="row"><input placeholder={"Add a comment as " + me.name} value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1 }} /><button className="btn sm ghost" onClick={addNote}>Comment</button></div>

@@ -44,7 +44,7 @@ def test_full_signoff_and_false_positive_flow():
     with TestClient(app) as c:
         login(c, "viewer")
         assert c.post("/api/scans", json={}).status_code in (403, 422)
-        login(c, "priya")
+        login(c, "sree")
         app_id = c.get("/api/applications").json()[0]["id"]
         r = c.post("/api/scans", json={"application_id": app_id, "kind": "sample", "authorised_by": "SP Sankar",
                                        "authorisation_ref": "DEMO-001", "confirm_authorised": False})
@@ -69,11 +69,11 @@ def test_full_signoff_and_false_positive_flow():
         login(c, "dev")
         assert c.post(f"/api/findings/{real['id']}/action", json={"action": "mark_fixed", "comment": ""}).status_code == 409
         assert c.post(f"/api/findings/{real['id']}/action", json={"action": "mark_fixed", "comment": "Parameterised the query in PR 42"}).status_code == 200
-        login(c, "priya")
+        login(c, "sree")
         assert c.post(f"/api/findings/{real['id']}/action", json={"action": "retest_fail", "comment": "Still injectable via sort param"}).json()["status"] == "confirmed"
         login(c, "dev")
         c.post(f"/api/findings/{real['id']}/action", json={"action": "mark_fixed", "comment": "Fixed sort param too"})
-        login(c, "priya")
+        login(c, "sree")
         c.post(f"/api/findings/{real['id']}/action", json={"action": "retest_pass"})
         login(c, "tiso")
         c.post(f"/api/findings/{real['id']}/action", json={"action": "tiso_approve"})
@@ -92,7 +92,7 @@ def test_full_signoff_and_false_positive_flow():
         assert f["status"] == "closed" and len(f["events"]) == 12 and f["clock"]["state"] == "met"
 
         # False positive on a critical needs TISO + ISO
-        login(c, "priya")
+        login(c, "sree")
         r = c.post(f"/api/findings/{crit['id']}/action", json={"action": "fp_propose", "reason": "Test or sample data, not used in production",
                                                                "comment": "Demo key file, never deployed"})
         assert r.json()["status"] == "fp_proposed"
@@ -148,3 +148,17 @@ def test_licence_roundtrip(tmp_path):
     os.environ["PAYSEC_LICENCE"] = str(p)
     assert licence.status()["state"] == "invalid"  # signed by a key that isn't SP Sankar's
     del os.environ["PAYSEC_LICENCE"]
+
+
+def test_old_demo_pen_tester_is_renamed():
+    from paysec.db import SessionLocal, User
+    from paysec import api
+    with TestClient(app) as c:
+        login(c, "sree")
+    with SessionLocal() as db:
+        u = db.query(User).filter_by(username="sree").one()
+        uid, u.username, u.name = u.id, "priya", "Priya Raman"
+        db.commit()
+    api.startup()
+    with SessionLocal() as db:
+        assert db.get(User, uid).name == "Sree" and not db.query(User).filter_by(username="priya").first()

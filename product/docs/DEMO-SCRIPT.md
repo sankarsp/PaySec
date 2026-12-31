@@ -7,7 +7,7 @@
 
 **Before the meeting (5 minutes, once):**
 
-1. On your laptop, run `start-demo.sh` (Mac/Linux) or `start-demo.bat` (Windows). It opens http://127.0.0.1:8080.
+1. On your laptop, run `start-demo.sh` (Mac/Linux) or `start-demo.bat` (Windows). It opens http://127.0.0.1:8090.
 2. Keep this page open on a second screen or printed.
 3. To start over from a clean slate at any time, run the start script with `--reset`.
 
@@ -21,7 +21,7 @@ Everything runs on your laptop. No internet is needed during the demo.
 
 ## 2. Sign in as the Pen tester (30 sec)
 
-- On the sign-in page, click **Priya Raman, Pen tester**.
+- On the sign-in page, click **Sree, Pen tester**.
 - Point out: in production this is your single sign-on (Entra ID, Okta). Roles come from your directory groups.
 
 ## 3. Triage the application (1 min)
@@ -59,7 +59,7 @@ Use the **Acting as** menu at the top right to switch people. On each step, open
 |---|---|---|
 | Tara Singh · TISO | **Confirm it is real** | "This starts the clock: 5 working days for a critical, 15 for a high." |
 | Diego Alvarez · Dev | **Mark as fixed** → "Moved bucket to private, PR 1234" | "Dev must say what changed." |
-| Priya Raman · Pen tester | **Re-test passed** (or **Re-test failed** to show it bounces back to Dev) | "Independent re-test." |
+| Sree · Pen tester | **Re-test passed** (or **Re-test failed** to show it bounces back to Dev) | "Independent re-test." |
 | Tara Singh · TISO | **Approve the fix** | "First-line security approval." |
 | Ian Brooks · ITAO | **Final sign-off** | "The application owner signs off. A medium or low would close here." |
 | Karin Lind · CISO | **Pass final audit · close** | "Critical and high need the CISO's final audit. Done, on the record." |
@@ -68,11 +68,11 @@ Use the **Acting as** menu at the top right to switch people. On each step, open
 
 ## 8. False positive with second-line oversight (2 min)
 
-- As **Priya (Pen tester)**, open a *critical* such as **Private key committed** → **Propose as a false positive** → reason *Test or sample data* → evidence "Demo key, never deployed".
+- As **Sree (Pen tester)**, open a *critical* such as **Private key committed** → **Propose as a false positive** → reason *Test or sample data* → evidence "Demo key, never deployed".
 - As **Tara (TISO)** → **Approve dismissal**. Because it's Critical, it now waits for the ISO.
 - As **Grace Lin (ISO)** → **Endorse dismissal**.
 - Say: "Dismissed findings stay on the record. On the next scan it's suppressed automatically, but only while that code is unchanged. Change the code and it comes back."
-- Optional: switch back to Priya and run the sample scan again. The scan result says *1 known false positive suppressed*.
+- Optional: switch back to Sree and run the sample scan again. The scan result says *1 known false positive suppressed*.
 
 ## 9. Reports (1 min)
 

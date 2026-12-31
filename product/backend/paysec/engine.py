@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .scanners import base, external, hiding, rules, sca
+from .scanners import base, external, hiding, lookalike, rules, sca
 from .scanners.base import Finding, SEV_WEIGHT
 
 CHECKS = {
@@ -99,6 +99,7 @@ def scan_project(name: str, path: Path, types: list[str], checks: list[str]) -> 
         f, comps = sca.scan(path, name, manifest_files)
         pr.findings += f
         pr.components = comps
+        pr.findings += lookalike.find(comps, name)
     # de-duplicate: same rule on same file+line
     seen, uniq = set(), []
     for f in pr.findings:

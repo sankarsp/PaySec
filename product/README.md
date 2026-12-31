@@ -29,7 +29,7 @@ Plus a hands-free **guided tour** for demos (it drives the real app), the risk-b
 
 ## Run it
 
-**Any computer (Windows, Mac, Linux):** `start-demo.bat` or `./start-demo.sh`. Needs Python 3.10 or newer. Opens http://127.0.0.1:8080 with one demo person per role. Docker Desktop also works. See [docs/LOCAL.md](docs/LOCAL.md) and the [demo script](docs/DEMO-SCRIPT.md).
+**Any computer (Windows, Mac, Linux):** `start-demo.bat` or `./start-demo.sh`. Needs Python 3.10 or newer. Opens http://127.0.0.1:8090 with one demo person per role. Docker Desktop also works. See [docs/LOCAL.md](docs/LOCAL.md) and the [demo script](docs/DEMO-SCRIPT.md).
 
 **On-prem server:** [docs/INSTALL.md](docs/INSTALL.md). In short: `cp .env.example .env`, edit, then `docker compose up -d --build`.
 
