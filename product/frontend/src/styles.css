@@ -70,3 +70,9 @@ textarea{min-height:70px}label{display:block;font-size:12.5px;font-weight:600;ma
 .tour-cap p{margin:8px 0 10px;line-height:1.55;font-size:15px}
 .tour-head{display:flex;gap:10px;align-items:center;font-size:16px}.tour-n{background:#1b2a41;color:#fff;border-radius:999px;font-size:11px;padding:2px 8px;font-weight:700}
 .tour-bar{height:4px;background:#eef2f8;border-radius:2px;overflow:hidden;margin-bottom:10px}.tour-bar div{height:100%;background:#c9a227;transition:width .2s linear}
+
+.pill.risk_accepted,.pill.ra_raised,.pill.ra_accepted{background:#fdeedd;color:#9a5a16}.pill.itao_signed{background:#1b2a41;color:#fff}
+.due b{font-size:12.5px}.due .small{color:var(--muted)}.due.overdue b,.due.overdue .small{color:var(--crit)}.due.due_soon b{color:#9a5a16}
+.duebox{border:1px solid var(--line);border-radius:8px;padding:9px 12px;margin-top:10px;background:#fbfcfe}
+.slabar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}.slabar>div:first-child{flex:1;min-width:220px}.slabar .sub{margin:0}
+.slabox{border:1px solid var(--line);border-radius:8px;padding:8px 14px;background:#fff;font:inherit;font-size:13px;color:var(--muted)}button.slabox{cursor:pointer}.slabox b{font-size:20px;color:var(--navy);margin-right:4px}.slabox.bad b{color:var(--crit)}

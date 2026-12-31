@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from jinja2 import Environment
 from markupsafe import Markup
 
+from . import sla
 from .workflow import ACTION_LABEL, ROLES, STATUS_LABEL
 
 SEVS = ["critical", "high", "medium", "low"]
@@ -51,7 +52,8 @@ REPORT = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta nam
 <p><b>{{ raised }} raised by the scanner, {{ dismissed|length }} dismissed as false positives after manual review, {{ confirmed }} confirmed.</b>
 The counts above are confirmed findings only.{% if suppressed %} {{ suppressed|length }} known false positives were suppressed on this scan because their code has not changed since they were approved (section 6).{% endif %}</p>
 <p>Findings by area: {% for a, n in areas %}{{ a }} {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>
-<p>Sign-off progress: <b>{{ closed }}</b> closed by ITAO, <b>{{ in_progress }}</b> in progress, <b>{{ new }}</b> awaiting first review.</p>
+<p>Sign-off progress: <b>{{ closed }}</b> closed, <b>{{ in_progress }}</b> in progress, <b>{{ new }}</b> awaiting first review.{% if overdue %} <b>{{ overdue }}</b> past the deadline.{% endif %}</p>
+<p class="muted">Fix deadlines in working days, from TISO confirmation to a passed re-test: Critical {{ sla_fix.critical }}, High {{ sla_fix.high }}, Medium {{ sla_fix.medium }}, Low {{ sla_fix.low }}. Critical and High findings close only after the CISO's final audit; Medium and Low close with the ITAO.</p>
 
 <h3>Risk heat map (area × severity)</h3>
 <div class="heat"><div class="hd"></div>{% for s in sevs %}<div class="hd">{{ s|capitalize }}</div>{% endfor %}
@@ -66,13 +68,13 @@ The counts above are confirmed findings only.{% if suppressed %} {{ suppressed|l
 <h2>3. Critical and high findings</h2>
 {% for p in projects %}{% set top = p.findings|selectattr('severity','in',['critical','high'])|list %}{% if top %}
 <h3>{{ p.name }} <span class="muted">— risk {{ p.risk }}</span></h3>
-<table><thead><tr><th>Severity</th><th>Area</th><th>Finding</th><th>Location</th><th>How to fix</th><th>Status</th></tr></thead><tbody>
-{% for f in top %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.area }}</td><td><b>{{ f.title }}</b>{% if f.impact %}<br><span class="muted">Real impact: {{ f.impact }}</span>{% endif %}</td><td class="mono">{{ f.file }}:{{ f.line }}</td><td>{{ f.fix }}</td><td>{{ status_label(f.status) }}</td></tr>{% endfor %}
+<table><thead><tr><th>Severity</th><th>Area</th><th>Finding</th><th>Location</th><th>How to fix</th><th>Status</th><th>Deadline</th></tr></thead><tbody>
+{% for f in top %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.area }}</td><td><b>{{ f.title }}</b>{% if f.impact %}<br><span class="muted">Real impact: {{ f.impact }}</span>{% endif %}</td><td class="mono">{{ f.file }}:{{ f.line }}</td><td>{{ f.fix }}</td><td>{{ status_label(f.status) }}</td><td>{{ deadline(f) }}</td></tr>{% endfor %}
 </tbody></table>{% endif %}{% endfor %}
 
 <h2 class="page">4. Medium and low findings</h2>
-<table><thead><tr><th>Severity</th><th>Project</th><th>Area</th><th>Finding</th><th>Location</th><th>Status</th></tr></thead><tbody>
-{% for f in rest %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.project }}</td><td>{{ f.area }}</td><td>{{ f.title }}</td><td class="mono">{{ f.file }}:{{ f.line }}</td><td>{{ status_label(f.status) }}</td></tr>{% else %}<tr><td colspan="6">None.</td></tr>{% endfor %}
+<table><thead><tr><th>Severity</th><th>Project</th><th>Area</th><th>Finding</th><th>Location</th><th>Status</th><th>Deadline</th></tr></thead><tbody>
+{% for f in rest %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.project }}</td><td>{{ f.area }}</td><td>{{ f.title }}</td><td class="mono">{{ f.file }}:{{ f.line }}</td><td>{{ status_label(f.status) }}</td><td>{{ deadline(f) }}</td></tr>{% else %}<tr><td colspan="7">None.</td></tr>{% endfor %}
 </tbody></table>
 
 <h2>5. Dismissed as false positives</h2>
@@ -109,9 +111,9 @@ BOARD = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 </tbody></table>
 <h2>What we are asking for</h2>
 <div class="box"><ol style="margin:0;padding-left:18px;line-height:1.7">
-<li>Fix all {{ c.critical }} critical findings within 14 days; high within 30 days.</li>
+<li>Fix all {{ c.critical }} critical findings within {{ sla_fix.critical }} working days; high within {{ sla_fix.high }} working days.{% if overdue %} {{ overdue }} are already past their deadline.{% endif %}</li>
 <li>Rotate every exposed password, key and token listed under “Passwords” immediately.</li>
-<li>Re-scan after fixes; TISO approval and ITAO sign-off close each item on the record.</li></ol></div>
+<li>Re-scan after fixes; the TISO approves, the ITAO signs off, and the CISO audits every critical and high before it closes.</li></ol></div>
 <p class="muted">Areas covered: {{ areas }}. Full detail in the assessment report for scan #{{ scan.id }}.</p>
 <footer>PaySec Review · SP Sankar</footer></main></body></html>"""
 
@@ -124,6 +126,15 @@ def _heatcol(s, n):
     base = {"critical": (180, 35, 24), "high": (196, 82, 15), "medium": (240, 200, 90), "low": (180, 205, 235)}[s]
     a = min(1, .35 + n / 12)
     return f"rgba({base[0]},{base[1]},{base[2]},{a:.2f})"
+
+
+def _deadline(f):
+    c = sla.clock(f)
+    if not c:
+        return "—"
+    if c["state"] in ("met", "missed"):
+        return "Fixed on time" if c["state"] == "met" else f"Fixed late (was due {c['due']})"
+    return f"{c['stage']}: {c['due']}" + (f" · OVERDUE, escalate to {c['escalate_to']}" if c["state"] == "overdue" else "")
 
 
 def _context(app, scan, findings, suppressed, events):
@@ -154,7 +165,8 @@ def _context(app, scan, findings, suppressed, events):
                 areas=Counter(f.area for f in live).most_common(), heat=sorted(heat.items(), key=lambda x: -sum(W[s] * n for s, n in x[1].items())),
                 maxrisk=max([p.risk for p in projects] + [1]), rest=[f for f in live if f.severity in ("medium", "low")],
                 closed=sum(f.status == "closed" for f in live), new=sum(f.status == "new" for f in live),
-                in_progress=sum(f.status not in ("new", "closed") for f in live), events=evs,
+                in_progress=sum(f.status not in ("new", "closed") for f in live), events=evs, sla_fix=sla.FIX, deadline=_deadline,
+                overdue=sum((sla.clock(f) or {}).get("state") == "overdue" for f in live),
                 sample=scan.kind == "sample", engines=(scan.summary or {}).get("engines", {}), sbom_count=len(scan.sbom.get("components", [])) if scan.sbom else 0)
 
 

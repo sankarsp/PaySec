@@ -7,21 +7,33 @@ import json
 import os
 import secrets
 from collections import Counter, defaultdict
+from contextlib import asynccontextmanager
+from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import selectinload
 
-from . import auth, db as D, integrations, licence, report, runner, triage, workflow
+from . import auth, db as D, integrations, licence, report, runner, sla, triage, workflow
 from .auth import current_user, get_db, require
 from .engine import ALL_CHECKS, to_sarif
 from .scanners import external
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
-app = FastAPI(title="PaySec Review", version=VERSION, docs_url="/api/docs", openapi_url="/api/openapi.json")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    startup()
+    yield
+
+
+app = FastAPI(title="PaySec Review", version=VERSION, docs_url="/api/docs", openapi_url="/api/openapi.json",
+              lifespan=lifespan)
 SEC_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
                "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:"}
 
@@ -46,12 +58,11 @@ def user_out(u: D.User):
 # ---------------- startup / seeding ----------------
 DEMO_USERS = [
     ("priya", "Priya Raman", ["pentester"]), ("sam", "Sam Okafor", ["pentester"]), ("dev", "Diego Alvarez", ["dev"]),
-    ("tiso", "Tara Singh", ["tiso"]), ("itao", "Ian Brooks", ["itao"]), ("iso", "Grace Lin", ["iso"]),
+    ("tiso", "Tara Singh", ["tiso"]), ("itao", "Ian Brooks", ["itao"]), ("ciso", "Karin Lind", ["ciso"]), ("iso", "Grace Lin", ["iso"]),
     ("admin", "PaySec Admin", ["admin"]), ("viewer", "Board Viewer", ["viewer"]),
 ]
 
 
-@app.on_event("startup")
 def startup():
     D.init_db()
     db = D.SessionLocal()
@@ -64,6 +75,11 @@ def startup():
             db.add(D.User(username="admin", name="Administrator", roles=["admin"], password_hash=auth.hash_password(pw)))
             if not os.environ.get("PAYSEC_ADMIN_PASSWORD"):
                 print(f"\n*** First run: admin password is {pw} (change it after signing in) ***\n", flush=True)
+        db.commit()
+    if DEMO:  # an older demo database gets any demo people added since
+        for u, n, r in DEMO_USERS:
+            if not db.query(D.User).filter_by(username=u).first():
+                db.add(D.User(username=u, name=n, roles=r, password_hash=auth.hash_password("demo")))
         db.commit()
     if DEMO and not db.query(D.Application).count():
         answers = {q["id"]: True for q in triage.QUESTIONS if q["id"] not in ("eol", "admin")}
@@ -305,7 +321,8 @@ def finding_out(f: D.Finding, u: D.User | None = None, full=False):
     d = {"id": f.id, "scan_id": f.scan_id, "application_id": f.application_id, "project": f.project, "rule_id": f.rule_id,
          "area": f.area, "severity": f.severity, "title": f.title, "file": f.file, "line": f.line, "status": f.status,
          "status_label": workflow.STATUS_LABEL.get(f.status, f.status), "ticket_ref": f.ticket_ref, "cwe": f.cwe,
-         "engine": (f.extra or {}).get("engine", "paysec"), "confirmed_by": (f.extra or {}).get("confirmed_by", []), "extra": f.extra or {}}
+         "engine": (f.extra or {}).get("engine", "paysec"), "confirmed_by": (f.extra or {}).get("confirmed_by", []), "extra": f.extra or {},
+         "clock": sla.clock(f)}
     if full:
         d.update({"snippet": f.snippet, "fix": f.fix, "meaning": f.meaning, "impact": f.impact, "fp_reason": f.fp_reason,
                   "fp_evidence": f.fp_evidence, "fingerprint": f.fingerprint, "extra": f.extra,
@@ -318,20 +335,22 @@ def finding_out(f: D.Finding, u: D.User | None = None, full=False):
 @app.get("/api/findings")
 def list_findings(scan_id: int | None = None, application_id: int | None = None, status: str | None = None, severity: str | None = None,
                   area: str | None = None, q: str | None = None, u=Depends(current_user), db=Depends(get_db)):
-    qq = db.query(D.Finding)
+    qq = db.query(D.Finding).options(selectinload(D.Finding.events))
     if scan_id:
         qq = qq.filter_by(scan_id=scan_id)
     if application_id:
         qq = qq.filter_by(application_id=application_id)
     if status == "open":
         qq = qq.filter(D.Finding.status.in_(workflow.OPEN_STATUSES))
-    elif status:
+    elif status and status != "overdue":
         qq = qq.filter_by(status=status)
     if severity:
         qq = qq.filter_by(severity=severity)
     if area:
         qq = qq.filter_by(area=area)
     rows = qq.limit(5000).all()
+    if status == "overdue":
+        rows = [f for f in rows if (sla.clock(f) or {}).get("state") == "overdue"]
     if q:
         ql = q.lower()
         rows = [f for f in rows if ql in f"{f.title} {f.file} {f.project} {f.rule_id}".lower()]
@@ -345,10 +364,14 @@ def get_finding(fid: int, u=Depends(current_user), db=Depends(get_db)):
     return finding_out(db.get(D.Finding, fid) or _404(), u, full=True)
 
 
+MAX_RISK_DAYS = int(os.environ.get("PAYSEC_MAX_RISK_ACCEPTANCE_DAYS", "90"))
+
+
 class ActionIn(BaseModel):
     action: str
     comment: str = ""
     reason: str = ""
+    until: str = ""   # risk acceptance end date, YYYY-MM-DD
 
 
 @app.post("/api/findings/{fid}/action")
@@ -360,6 +383,14 @@ def do_action(fid: int, body: ActionIn, u=Depends(current_user), db=Depends(get_
         role = workflow.validate(body.action, f, u.id, u.roles, body.comment)
     except workflow.WorkflowError as e:
         raise HTTPException(409, str(e))
+    if body.action == "ra_raise":
+        try:
+            until = date.fromisoformat(body.until)
+        except ValueError:
+            raise HTTPException(400, "Choose the date the risk acceptance ends.")
+        if not D.now().date() < until <= D.now().date() + timedelta(days=MAX_RISK_DAYS):
+            raise HTTPException(400, f"The end date must be in the future, and no more than {MAX_RISK_DAYS} days away.")
+        f.extra = {**(f.extra or {}), "ra_until": until.isoformat(), "ra_reason": body.comment.strip()}
     frm, to = f.status, workflow.next_status(body.action, f)
     if body.action == "fp_propose":
         f.fp_reason, f.fp_evidence = body.reason, body.comment
@@ -410,13 +441,13 @@ def ticket(fid: int, body: dict, u=Depends(require("pentester", "tiso", "dev")),
 
 @app.get("/api/queue")
 def my_queue(u=Depends(current_user), db=Depends(get_db)):
-    wanted = {st for a, (frm, role, _, _) in workflow.ACTIONS.items() if role in u.roles for st in frm} - {"dismissed"}
+    wanted = {st for a, (frm, role, _, _) in workflow.ACTIONS.items() if role in u.roles for st in frm} - {"dismissed", "risk_accepted"}
     if not wanted:
         return []
-    rows = db.query(D.Finding).filter(D.Finding.status.in_(wanted)).all()
+    rows = db.query(D.Finding).options(selectinload(D.Finding.events)).filter(D.Finding.status.in_(wanted)).all()
     order = {s: i for i, s in enumerate(report.SEVS)}
     # pen testers see "new" items as the bulk of their queue; show actionable non-new items first
-    rows.sort(key=lambda f: (f.status == "new", order[f.severity], f.id))
+    rows.sort(key=lambda f: (f.status == "new", (sla.clock(f) or {}).get("state") != "overdue", order[f.severity], f.id))
     return [finding_out(f) for f in rows[:500]]
 
 
@@ -436,7 +467,9 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
         if s:
             latest.append(s)
     ids = [s.id for s in latest]
-    fs = db.query(D.Finding).filter(D.Finding.scan_id.in_(ids)).all() if ids else []
+    fs = db.query(D.Finding).options(selectinload(D.Finding.events)).filter(D.Finding.scan_id.in_(ids)).all() if ids else []
+    clocks = [(f, c) for f in fs if (c := sla.clock(f))]
+    judged = [c["fix"]["met"] for _, c in clocks if c["fix"] and c["fix"]["met"] is not None]
     live = [f for f in fs if f.status != "dismissed"]
     sev = Counter(f.severity for f in live)
     area = defaultdict(lambda: {s: 0 for s in report.SEVS})
@@ -459,6 +492,9 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
         "projects": sorted([{"project": k, **v} for k, v in projects.items()], key=lambda x: -x["risk"])[:10],
         "trend": trend, "raised": len(fs), "dismissed": status.get("dismissed", 0), "closed": status.get("closed", 0),
         "open": sum(1 for f in fs if f.status in workflow.OPEN_STATUSES),
+        "sla": {"overdue": sum(c["state"] == "overdue" for _, c in clocks), "due_soon": sum(c["state"] == "due_soon" for _, c in clocks),
+                "overdue_by_severity": {s: sum(f.severity == s and c["state"] == "overdue" for f, c in clocks) for s in report.SEVS},
+                "fixed_on_time": sum(judged), "fixed_total": len(judged), "risk_accepted": status.get("risk_accepted", 0)},
         "applications": len(apps), "latest_scans": [scan_out(s) for s in latest], "licence": lic,
     }
 
@@ -466,7 +502,7 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
 # ---------------- reports & exports ----------------
 def _scan_bundle(db, sid):
     s = db.get(D.Scan, sid) or _404()
-    fs = db.query(D.Finding).filter_by(scan_id=sid).all()
+    fs = db.query(D.Finding).options(selectinload(D.Finding.events)).filter_by(scan_id=sid).all()
     evs = db.query(D.Event).filter(D.Event.finding_id.in_([f.id for f in fs])).order_by(D.Event.at).all() if fs else []
     return s, fs, evs
 
@@ -507,9 +543,11 @@ def export_csv(sid: int, u=Depends(current_user), db=Depends(get_db)):
     _, fs, _ = _scan_bundle(db, sid)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["id", "severity", "area", "project", "title", "file", "line", "status", "fix", "fingerprint", "ticket"])
+    w.writerow(["id", "severity", "area", "project", "title", "file", "line", "status", "fix", "fingerprint", "ticket", "deadline_for", "due", "deadline_state"])
     for f in fs:
-        w.writerow([f.id, f.severity, f.area, f.project, f.title, f.file, f.line, f.status, f.fix, f.fingerprint, f.ticket_ref])
+        c = sla.clock(f) or {}
+        w.writerow([f.id, f.severity, f.area, f.project, f.title, f.file, f.line, f.status, f.fix, f.fingerprint, f.ticket_ref,
+                    c.get("stage", ""), c.get("due", ""), c.get("state", "")])
     return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="paysec-scan-{sid}.csv"'})
 
 
@@ -560,11 +598,12 @@ def settings(u=Depends(current_user)):
     return {"version": VERSION, "licence": licence.status(), "integrations": integrations.configured(),
             "sso": {"enabled": auth.oidc_enabled(), "name": auth.OIDC["name"], "issuer": auth.OIDC["issuer"]},
             "sandbox": bool(runner.SANDBOX), "git_token": bool(os.environ.get("PAYSEC_GIT_TOKEN")), "scan_roots": runner.SCAN_ROOTS, "database": D.engine.url.get_backend_name(),
-            "engines": external.available(), "roles": workflow.ROLES, "fp_reasons": workflow.FP_REASONS, "checks": ALL_CHECKS, "demo": DEMO}
+            "engines": external.available(), "roles": workflow.ROLES, "fp_reasons": workflow.FP_REASONS, "checks": ALL_CHECKS, "demo": DEMO,
+            "sla": sla.policy(), "max_risk_days": MAX_RISK_DAYS}
 
 
 @app.get("/api/audit")
-def audit_log(u=Depends(require("tiso", "iso", "itao")), db=Depends(get_db)):
+def audit_log(u=Depends(require("tiso", "iso", "itao", "ciso")), db=Depends(get_db)):
     return [{"at": a.at, "user": a.user, "action": a.action, "detail": a.detail}
             for a in db.query(D.AuditLog).order_by(D.AuditLog.id.desc()).limit(500)]
 
