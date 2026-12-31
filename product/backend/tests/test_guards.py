@@ -126,7 +126,7 @@ def test_people_see_only_their_applications():
         add_user("newtester", ["pentester"])
         login(c, "tiso")
         secret = c.post("/api/applications", json={"name": "Secret App"}).json()["id"]
-        login(c, "priya")
+        login(c, "sree")
         start = {"kind": "sample", "authorised_by": "SP Sankar", "authorisation_ref": "T-1", "confirm_authorised": True}
         assert c.post("/api/scans", json={**start, "application_id": secret}).status_code == 404  # not hers
         assert c.post("/api/scans/upload", data={**start, "application_id": secret}, files={"file": ("a.zip", b"x")}).status_code == 404
@@ -141,7 +141,7 @@ def test_people_see_only_their_applications():
         assert wait_scan(c, sid)["status"] == "done"
         fid = c.get(f"/api/findings?scan_id={sid}").json()[0]["id"]
 
-        for who in ("newdev", "priya", "viewer", "admin"):
+        for who in ("newdev", "sree", "viewer", "admin"):
             login(c, who)
             assert "Secret App" not in c.get("/api/applications").text
             for path in (f"/scans/{sid}", f"/findings/{fid}", f"/dashboard?application_id={secret}", f"/scans/{sid}/report", f"/scans/{sid}/board",
@@ -152,7 +152,7 @@ def test_people_see_only_their_applications():
             assert not any(s["application_id"] == secret for s in c.get("/api/dashboard").json()["latest_scans"])
             assert c.post(f"/api/findings/{fid}/action", json={"action": "report"}).status_code == 404
             assert c.post(f"/api/findings/{fid}/comment", json={"comment": "hello"}).status_code == 404
-        login(c, "priya")
+        login(c, "sree")
         assert c.post(f"/api/findings/{fid}/ticket", json={"system": "jira"}).status_code == 404
 
         for who in ("tiso", "itao", "ciso", "iso"):
@@ -173,7 +173,7 @@ def test_admin_manages_access_but_not_reviews():
         assert c.post("/api/applications", json={"name": "X"}).status_code == 403
         assert c.post("/api/scans", json={"application_id": 1, "kind": "sample", "authorised_by": "SP Sankar", "authorisation_ref": "T-1",
                                           "confirm_authorised": True}).status_code == 403
-        login(c, "priya")
+        login(c, "sree")
         assert c.get("/api/access").status_code == 403 and c.put("/api/applications/1/access", json={"user_ids": []}).status_code == 403
         r = c.post("/api/scans", json={"application_id": 1, "kind": "url", "target": "http://169.254.169.254/", "authorised_by": "SP Sankar",
                                        "authorisation_ref": "T-1", "confirm_authorised": True})
@@ -200,7 +200,7 @@ def test_upgrade_keeps_access_for_people_who_did_the_work():
         assert {tuple(w) for w in worked} <= {(x.application_id, x.user_id) for x in db.query(D.AppAccess)}
         sam, dev = (db.query(D.User).filter_by(username=n).one() for n in ("viewer", "newdev"))
         assert auth.visible_apps(db, sam) == set() and auth.visible_apps(db, dev) == set()
-        for x in db.query(D.User).filter(D.User.username.in_(["priya", "sam", "dev", "viewer"])):  # put the demo access back
+        for x in db.query(D.User).filter(D.User.username.in_(["sree", "sam", "dev", "viewer"])):  # put the demo access back
             if not db.get(D.AppAccess, (1, x.id)):
                 db.add(D.AppAccess(application_id=1, user_id=x.id))
         db.commit()

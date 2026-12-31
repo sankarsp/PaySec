@@ -50,7 +50,7 @@ def test_new_and_false_positives_have_no_deadline():
 
 def test_medium_closes_with_itao_and_risk_acceptance_needs_three_people():
     with TestClient(app) as c:
-        login(c, "priya")
+        login(c, "sree")
         aid = c.get("/api/applications").json()[0]["id"]
         sid = c.post("/api/scans", json={"application_id": aid, "kind": "sample", "authorised_by": "SP Sankar",
                                          "authorisation_ref": "DEMO-SLA", "confirm_authorised": True}).json()["id"]
@@ -62,12 +62,12 @@ def test_medium_closes_with_itao_and_risk_acceptance_needs_three_people():
             login(c, who)
             return c.post(f"/api/findings/{fid}/action", json={"action": action, **kw})
 
-        for who, a, kw in [("priya", "report", {}), ("tiso", "tiso_confirm", {}), ("dev", "mark_fixed", {"comment": "Fixed in PR 7"}),
-                           ("priya", "retest_pass", {}), ("tiso", "tiso_approve", {})]:
+        for who, a, kw in [("sree", "report", {}), ("tiso", "tiso_confirm", {}), ("dev", "mark_fixed", {"comment": "Fixed in PR 7"}),
+                           ("sree", "retest_pass", {}), ("tiso", "tiso_approve", {})]:
             assert do(who, med[0], a, **kw).status_code == 200, a
         assert do("itao", med[0], "itao_close").json()["status"] == "closed"
 
-        do("priya", med[1], "report")
+        do("sree", med[1], "report")
         do("tiso", med[1], "tiso_confirm")
         today = datetime.now(timezone.utc).date()
         why = {"comment": "Vendor patch due next month; WAF rule in place"}

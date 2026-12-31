@@ -35,7 +35,7 @@ function Login({ onIn, onTour }) {
         <button className="btn" style={{ marginTop: 14, width: "100%", justifyContent: "center" }}>Sign in</button>
       </form>
       {cfg?.demo && (<>
-        <button className="btn gold" style={{ width: "100%", justifyContent: "center", marginTop: 18 }} onClick={async () => { onIn(await api("/auth/demo-switch", { method: "POST", body: { username: "priya" } })); onTour(); }}>▶ Watch the guided tour</button>
+        <button className="btn gold" style={{ width: "100%", justifyContent: "center", marginTop: 18 }} onClick={async () => { onIn(await api("/auth/demo-switch", { method: "POST", body: { username: "sree" } })); onTour(); }}>▶ Watch the guided tour</button>
         <p className="muted small" style={{ marginTop: 18 }}>Demo mode · sign in as one of the people in the sign-off chain:</p>
         <div className="people">{cfg.demo_users.map((d) => (
           <button key={d.username} onClick={() => quick(d.username)}><b>{d.name}</b><small>{ROLE_LABEL[d.role]}</small></button>

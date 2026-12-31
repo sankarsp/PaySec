@@ -15,6 +15,14 @@ if [[ ! -d .venv ]]; then
   echo "Adding the Semgrep data-flow engine (optional)..."
   .venv/bin/pip install -q "semgrep>=1.190" || echo "Semgrep could not be installed here; PaySec's built-in rules will be used."
 fi
+# Pick up a newer version after a git pull
+if [[ ! -f .venv/.installed || -n "$(find backend/paysec backend/pyproject.toml -newer .venv/.installed -print -quit)" ]]; then
+  echo "Installing this version of PaySec Review..."
+  rm -rf backend/build
+  .venv/bin/pip install -q --only-binary cryptography ./backend
+  .venv/bin/pip install -q --force-reinstall --no-deps ./backend
+  touch .venv/.installed
+fi
 [[ -f demo-licence.json && ! -f "$DATA/licence.json" ]] && cp demo-licence.json "$DATA/licence.json"
 export PAYSEC_DATA="$DATA" PAYSEC_DEMO=1 PAYSEC_TRIVY_DB_UPDATE=0
 ( sleep 3; (command -v open >/dev/null && open http://127.0.0.1:$PORT) || (command -v xdg-open >/dev/null && xdg-open http://127.0.0.1:$PORT) || true ) &

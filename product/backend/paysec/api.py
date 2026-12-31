@@ -57,7 +57,7 @@ def user_out(u: D.User):
 
 # ---------------- startup / seeding ----------------
 DEMO_USERS = [
-    ("priya", "Priya Raman", ["pentester"]), ("sam", "Sam Okafor", ["pentester"]), ("dev", "Diego Alvarez", ["dev"]),
+    ("sree", "Sree", ["pentester"]), ("sam", "Sam Okafor", ["pentester"]), ("dev", "Diego Alvarez", ["dev"]),
     ("tiso", "Tara Singh", ["tiso"]), ("itao", "Ian Brooks", ["itao"]), ("ciso", "Karin Lind", ["ciso"]), ("iso", "Grace Lin", ["iso"]),
     ("admin", "PaySec Admin", ["admin"]), ("viewer", "Board Viewer", ["viewer"]),
 ]
@@ -76,6 +76,10 @@ def startup():
             if not os.environ.get("PAYSEC_ADMIN_PASSWORD"):
                 print(f"\n*** First run: admin password is {pw} (change it after signing in) ***\n", flush=True)
         db.commit()
+    if DEMO and (old := db.query(D.User).filter_by(username="priya").first()) and not db.query(D.User).filter_by(username="sree").first():
+        old.username, old.name = "sree", "Sree"  # the demo Pen tester was called Priya Raman before
+        db.query(D.Event).filter_by(user_id=old.id).update({"user_name": "Sree"})
+        db.commit()
     if DEMO:  # an older demo database gets any demo people added since
         for u, n, r in DEMO_USERS:
             if not db.query(D.User).filter_by(username=u).first():
@@ -88,7 +92,7 @@ def startup():
                           business_owner="Head of Payments (demo)", triage=answers, tier=t)
         db.add(a)
         db.flush()
-        for x in db.query(D.User).filter(D.User.username.in_(["priya", "sam", "dev", "viewer"])):
+        for x in db.query(D.User).filter(D.User.username.in_(["sree", "sam", "dev", "viewer"])):
             db.add(D.AppAccess(application_id=a.id, user_id=x.id, given_by="demo"))
         db.commit()
     db.close()
