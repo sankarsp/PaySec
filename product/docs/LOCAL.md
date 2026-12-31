@@ -9,9 +9,10 @@ Works on Windows 10/11, macOS (Intel or Apple silicon) and Linux. Pick one route
 - **Windows:** double-click `start-demo.bat`
 - **Mac / Linux:** open Terminal in the `product` folder and run `./start-demo.sh`
 
-The first run installs PaySec Review into a private `.venv` folder (about a minute, needs internet once). Then it opens http://127.0.0.1:8080. After that it starts in a few seconds and works offline.
+The first run installs PaySec Review into a private `.venv` folder (about a minute, needs internet once). Then it opens http://127.0.0.1:8090. After that it starts in a few seconds and works offline.
 
 - Data is kept in your home folder (`.paysec-demo`). Run the script with `--reset` to start fresh.
+- Port 8090 already taken? On Mac or Linux run `PAYSEC_PORT=9000 ./start-demo.sh`.
 - Press **Ctrl+C** in the window to stop it.
 - Only this computer can reach it (it listens on 127.0.0.1).
 - You can scan folders on this computer: **New scan → Drive or folder**, e.g. `C:\Projects` or `~/code`.

@@ -7,7 +7,7 @@
 
 **Before the meeting (5 minutes, once):**
 
-1. On your laptop, run `start-demo.sh` (Mac/Linux) or `start-demo.bat` (Windows). It opens http://127.0.0.1:8080.
+1. On your laptop, run `start-demo.sh` (Mac/Linux) or `start-demo.bat` (Windows). It opens http://127.0.0.1:8090.
 2. Keep this page open on a second screen or printed.
 3. To start over from a clean slate at any time, run the start script with `--reset`.
 

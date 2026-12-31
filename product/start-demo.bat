@@ -15,5 +15,5 @@ if not exist .venv (
 if exist demo-licence.json if not exist "%PAYSEC_DATA%\licence.json" copy demo-licence.json "%PAYSEC_DATA%\licence.json" >nul
 set PAYSEC_DEMO=1
 set PAYSEC_TRIVY_DB_UPDATE=0
-start "" http://127.0.0.1:8080
-.venv\Scripts\paysec serve --demo --host 127.0.0.1 --port 8080
+start "" http://127.0.0.1:8090
+.venv\Scripts\paysec serve --demo --host 127.0.0.1 --port 8090
