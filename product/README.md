@@ -1,6 +1,6 @@
 # PaySec Review: the product
 
-The working product behind https://paymentconsultant.top/pen-test/. It runs on the customer's own servers. Code and findings never leave their network.
+The working product behind https://paymentconsultant.top/PaySec/. It runs on the customer's own servers. Code and findings never leave their network.
 
 ## What it does
 

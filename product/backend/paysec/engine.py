@@ -230,4 +230,4 @@ def to_sarif(result: dict) -> dict:
                             "partialFingerprints": {"paysec/v1": f.fingerprint},
                             "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri.replace(os.sep, "/")}, "region": {"startLine": max(1, f.line)}}}]})
     return {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
-            "runs": [{"tool": {"driver": {"name": "PaySec Review", "informationUri": "https://paymentconsultant.top/pen-test/", "rules": list(rules_seen.values())}}, "results": results}]}
+            "runs": [{"tool": {"driver": {"name": "PaySec Review", "informationUri": "https://paymentconsultant.top/PaySec/", "rules": list(rules_seen.values())}}, "results": results}]}

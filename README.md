@@ -1,11 +1,11 @@
 # PaySec Review
 
-PaySec Review is a payments security review platform by SP Sankar. This repository holds the live website demo and sample reports published at https://paymentconsultant.top/pen-test/, and the real product in `product/` (see `product/README.md`).
+PaySec Review is a payments security review platform by SP Sankar. This repository holds the live website demo and sample reports published at https://paymentconsultant.top/PaySec/, and the real product in `product/` (see `product/README.md`).
 
 ## What's here
 
 ```
-site/pen-test/
+site/PaySec/
   index.html                  Interactive demo: scan, findings, role-based sign-off, guided tour
   sample-report.html          Sample assessment report (fictional client)
   security.html               Security & trust page
@@ -35,11 +35,14 @@ Each finding moves through role-based steps, and one person can't sign two steps
 
 ## Deploying
 
-Upload the contents of `site/pen-test/` to `public_html/pen-test/` on the hosting account (cPanel File Manager or FTP). When a script or stylesheet changes, save it under a new version name (for example `main-r16.js`) and update the reference in the HTML, so browsers don't keep showing a cached copy.
+Upload the contents of `site/PaySec/` to `public_html/PaySec/` on the hosting account (cPanel File Manager or FTP). When a script or stylesheet changes, save it under a new version name (for example `main-r16.js`) and update the reference in the HTML, so browsers don't keep showing a cached copy.
 
 Missing: the demo page links to `media/paysec-review-demo.mp4` and `media/PaySec-Review-product-sheet.pdf`, but the `media/` folder on the server is empty, so those links are broken until the files are uploaded.
 
 ## Change log
+
+**2026-12-31**
+- Moved the page from `/pen-test/` to `/PaySec/`. `/pen-test/` and `/paysec/` on the server each have an `.htaccess` that redirects to `/PaySec/`, so old links keep working.
 
 **2026-12-20**
 - Fixed the risk matrix overlapping "Detailed findings" (screen and PDF); report layout now works on phones and tablets.
