@@ -67,6 +67,16 @@ On the **Applications** page, a TISO, ITAO or administrator ticks who may see ea
 
 Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, for example `10.20.0.0/16,192.168.5.10`, and restart. List only what your testers are authorised to check.
 
+## Upgrading from 1.3.0 to 1.3.1
+
+No database change. The next scan may show a different total:
+
+- **Fewer false alarms:** in code, only a quoted value counts as a hardcoded password. Weaknesses and made-up passwords in test files are kept but rated low. Real key formats keep their rating.
+- **New checks:** `SAST-PY-011` (JWT signature not checked) and `SAST-JS-013` to `017` (unescaped page values, unsafe deserialisation, formulas from the request, session cookie over HTTP, weak hash).
+- **Live URL:** the result lists what was checked and what was not. A site that can't be read now shows as a failed scan, not a finished one.
+- **Trusted certificates:** PaySec now brings its own list of public issuers. Before, a Mac without one reported good sites as "TLS certificate not trusted".
+- **Board summary:** says what was not checked, always fills in "What could happen", and asks for password changes only when one was found.
+
 ## Upgrading from 1.2.0 to 1.3.0
 
 One table is added automatically (`web_tests`); nothing else changes. New: a checklist of 31 web and API attack types, seven more code checks (`SAST-ANY-010` to `012`, `SAST-PY-010`, `SAST-JS-010` to `012`), findings can be added by hand, and the open-source check also looks for fake packages (`MAL-001` known fakes, `MAL-002` names that look like a copy of a popular package). A look-alike name is a warning to check, not proof.

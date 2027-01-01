@@ -117,8 +117,14 @@ def run_scan(scan_id: int):
         db.commit()
         if scan.kind == "url":
             fs = web.scan_url(scan.target)
+            missed = next((f for f in fs if f.rule_id in web.NOT_REACHED), None)
+            if missed:  # never show a site we could not read as a finished scan with almost no findings
+                hint = " If the site has no encryption, enter it with http:// instead." if scan.target.startswith("https://") else ""
+                raise web.NotReached(f"The site could not be read, so the checks were not completed. {missed.snippet}.{hint}")
             projects = [{"name": scan.target, "types": ["Live URL"], "files_scanned": 0, "components": [], "findings": [f.to_dict() for f in fs]}]
             _ingest(db, scan, projects, [], 0)
+            scan.summary = {**scan.summary, "coverage": web.coverage(scan.target, fs)}
+            db.commit()
             return
         path = scan.target
         if scan.kind == "upload":
@@ -142,6 +148,11 @@ def run_scan(scan_id: int):
         res = engine.scan_path(path, scan.checks, supp, prog)
         projects, suppressed = _ser_projects(res)
         _ingest(db, scan, projects, suppressed, res["seconds"])
+    except web.NotReached as e:
+        db.rollback()
+        scan = db.get(D.Scan, scan_id)
+        scan.status, scan.error = "failed", str(e)
+        db.commit()
     except Exception as e:
         db.rollback()
         scan = db.get(D.Scan, scan_id)

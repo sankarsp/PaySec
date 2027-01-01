@@ -157,6 +157,14 @@ function AccessPanel({ say }) {
     </tbody></table></div>);
 }
 
+/* What a live check looked at, and what it did not. */
+function Coverage({ c }) {
+  return (<div data-testid="coverage"><p className="ok"><b>Finished.</b> One page checked.</p>
+    <div className="grid g2"><div><b>Checked</b><ul>{c.checked.map((x) => <li key={x}>{x}</li>)}</ul></div>
+      <div><b>Not checked</b><ul>{c.not_checked.map((x) => <li key={x}>{x}</li>)}</ul></div></div>
+    <p className="muted">Few or no findings here does not mean the site is secure. Scan its code, and test the rest by hand.</p></div>);
+}
+
 /* ------------------------------ New scan ------------------------------ */
 export function NewScan({ me, go, param, say }) {
   const [apps] = useLoad(() => api("/applications"));
@@ -196,8 +204,8 @@ export function NewScan({ me, go, param, say }) {
       <h3>Scan #{scan.id} · {scan.application}</h3><p className="muted mono">{scan.target}</p>
       {scan.status === "failed" ? <div className="err">Scan failed: {scan.error}</div> : scan.status !== "done" ? (<>
         <div className="progress"><div /></div><p className="muted">{scan.progress || "Starting…"}</p></>) : (<>
-        <p className="ok"><b>Finished.</b> {scan.summary.projects.length} projects, {scan.summary.projects.reduce((a, p) => a + p.files, 0)} files in {scan.summary.seconds}s.
-          {scan.summary.suppressed?.length > 0 && ` ${scan.summary.suppressed.length} known false positives suppressed (code unchanged).`}</p>
+        {scan.summary.coverage ? <Coverage c={scan.summary.coverage} /> : <p className="ok"><b>Finished.</b> {scan.summary.projects.length} projects, {scan.summary.projects.reduce((a, p) => a + p.files, 0)} files in {scan.summary.seconds}s.
+          {scan.summary.suppressed?.length > 0 && ` ${scan.summary.suppressed.length} known false positives suppressed (code unchanged).`}</p>}
         <EngineLine engines={scan.summary.engines} />
         <div className="grid g4" style={{ margin: "12px 0" }}>{SEVS.map((s) => <div key={s} className="card kpi" style={{ borderTop: `3px solid ${SEV_COL[s]}` }}><b>{c[s]}</b><span>{s}</span></div>)}</div>
         <div className="row"><button className="btn gold" onClick={() => go("findings", "scan_id=" + scan.id)}>Review findings</button>
@@ -219,7 +227,7 @@ export function NewScan({ me, go, param, say }) {
         <p className="muted small">Cloned once, read-only, then scanned in the sandbox. Private repos use the access token your admin set on the server.</p></>}
       {kind === "upload" && <><label>Code archive</label><input type="file" accept=".zip" onChange={(e) => setFile(e.target.files[0])} /><p className="muted small">Stays on this server. Nothing is sent anywhere.</p></>}
       {kind === "url" && <><label>URL you are authorised to test</label><input className="mono" placeholder="https://api.staging.bank.internal" value={target} onChange={(e) => setTarget(e.target.value)} />
-        <p className="muted small">Non-intrusive: TLS versions and certificate, security headers, cookies and CORS. No attack payloads or login attempts.</p></>}
+        <p className="muted small"><b>Checks this one page only:</b> encryption, certificate, security headers, cookies and CORS. It does not follow links, fill in forms or look for SQL injection. For those, scan the code and test by hand.</p></>}
       {kind !== "url" && <><h3 style={{ marginTop: 18 }}>2. Checks</h3><div className="checks">{Object.entries(CHECK_LABEL).map(([k, l]) => (
         <label key={k}><input type="checkbox" checked={checks.includes(k)} onChange={(e) => setChecks(e.target.checked ? [...checks, k] : checks.filter((x) => x !== k))} /><span><b>{l}</b><span className="muted small covers">{(settings?.areas || []).filter((a) => a.check === k).map((a) => a.name).join(", ")}</span></span></label>))}</div></>}
       {settings && <details className="areas"><summary>All {settings.areas.length} review areas, and how each is covered</summary>

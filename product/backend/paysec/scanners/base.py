@@ -22,7 +22,7 @@ TEXT_EXT = {
     ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".cs", ".go", ".rb", ".php",
     ".swift", ".m", ".scala", ".sql", ".sh", ".ps1", ".yml", ".yaml", ".json", ".xml", ".properties",
     ".env", ".ini", ".cfg", ".conf", ".toml", ".tf", ".tfvars", ".hcl", ".gradle", ".plist", ".html",
-    ".txt", ".md", ".config", ".pem", ".key",
+    ".txt", ".md", ".config", ".pem", ".key", ".ejs", ".hbs", ".handlebars", ".mustache",
 }
 TEXT_NAMES = {"Dockerfile", "Containerfile", ".env", "docker-compose.yml", "Jenkinsfile", "Makefile"}
 MAX_FILE_BYTES = 1_500_000
