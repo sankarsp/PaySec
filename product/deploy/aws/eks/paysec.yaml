@@ -30,10 +30,10 @@ spec:
   template:
     metadata: {labels: {app: paysec, tier: app}}
     spec:
-      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: app
-          image: <ECR_IMAGE>
+          image: <ECR_IMAGE>:1.4.1
           args: ["paysec", "serve"]
           envFrom: [{secretRef: {name: paysec-env}}]
           env:
@@ -62,10 +62,10 @@ spec:
     metadata: {labels: {app: paysec, tier: scanner}}
     spec:
       automountServiceAccountToken: false
-      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: scanner
-          image: <ECR_IMAGE>
+          image: <ECR_IMAGE>:1.4.1
           args: ["paysec", "worker", "--dir", "/data/sandbox"]
           env: [{name: PAYSEC_DATA, value: /data}, {name: TMPDIR, value: /work}]
           resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {cpu: "2", memory: 4Gi}}

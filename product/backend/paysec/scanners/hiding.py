@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .base import Finding, read_text, walk_all, mask
+from .base import Finding, python_text, read_text, walk_all, mask
 
 COMMENT = re.compile(r"\bnosem(?:grep)?\b|gitleaks\s*:\s*allow|(?:trivy|tfsec|cfsec)\s*:\s*ignore", re.I)
 SETTINGS = {
@@ -31,8 +31,14 @@ def find(root: Path, project: str) -> list[Finding]:
         text = read_text(p)
         if text is None or not COMMENT.search(text):
             continue
+        where = python_text(text) if p.suffix == ".py" else {}
         for i, line in enumerate(text.splitlines(), 1):
-            if COMMENT.search(line):
+            m = COMMENT.search(line)
+            if m and where and not any(k == "comment" and a <= m.start() < b for a, b, k in where.get(i, [])):
+                continue  # the word is in quoted text or a setting, not a comment
+            if m and p.suffix.lower() == ".md" and "`" in line[:m.start()]:
+                continue  # a guide that explains the comment
+            if m:
                 out.append(Finding("HIDE-001", "SAST", "medium", "Comment that tells a scanner to skip this code", rel, i, mask(line.strip()[:240]), FIX,
                                    "Someone told a scanner to ignore this code. PaySec did not obey it and checked the code anyway.",
                                    "A real issue can be hidden this way without anyone approving it.", project).finalise())

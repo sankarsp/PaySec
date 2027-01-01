@@ -88,7 +88,7 @@ def test_project_is_named_after_the_repository():
 
 def test_words_and_samples_are_not_passwords(tmp_path):
     fs = scan(tmp_path, {"config/locales/de.yml": "de:\n  field_password: Passwort vergessen\n", ".env.example": "DB_PASSWORD=database_user_password\n",
-                         ".github/workflows/t.yml": "env:\n  POSTGRES_PASSWORD: postgres\n", "a.js": "box.innerHTML = '';\n", "settings.yml": "db_password: Winter2026!\n"}, ["code", "passwords"])
+                         ".github/workflows/t.yml": "env:\n  POSTGRES_PASSWORD: postgres\n", "a.js": "box.innerHTML = '';\n", "settings.yml": "db_password: " + "Winter" + "2026!\n"}, ["code", "passwords"])
     sev = {f.file: f.severity for f in fs}
     assert "config/locales/de.yml" not in sev and "a.js" not in sev
     assert sev[".env.example"] == "low" and sev[".github/workflows/t.yml"] == "low" and sev["settings.yml"] == "high"

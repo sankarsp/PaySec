@@ -83,6 +83,12 @@ resource "aws_s3_bucket_versioning" "pkg" {
   versioning_configuration { status = "Enabled" }
 }
 
+resource "aws_s3_bucket_logging" "pkg" {
+  bucket        = aws_s3_bucket.pkg.id
+  target_bucket = var.access_log_bucket
+  target_prefix = "${var.name}/package/"
+}
+
 resource "aws_s3_object" "pkg" {
   bucket = aws_s3_bucket.pkg.id
   key    = "paysec-review-product.zip"
@@ -93,6 +99,7 @@ resource "aws_s3_object" "pkg" {
 # ---------------- network ----------------
 resource "aws_security_group" "alb" {
   name_prefix = "${var.name}-alb-"
+  description = "PaySec load balancer"
   vpc_id      = var.vpc_id
   ingress {
     description = "HTTPS from allowed networks"
@@ -102,6 +109,7 @@ resource "aws_security_group" "alb" {
     cidr_blocks = var.allowed_cidrs
   }
   egress {
+    description = "To the PaySec host only"
     from_port   = 8080
     to_port     = 8080
     protocol    = "tcp"
@@ -115,6 +123,7 @@ data "aws_vpc" "this" {
 
 resource "aws_security_group" "app" {
   name_prefix = "${var.name}-app-"
+  description = "PaySec host"
   vpc_id      = var.vpc_id
   ingress {
     description     = "Web app from the load balancer only"
@@ -128,7 +137,7 @@ resource "aws_security_group" "app" {
     from_port   = 443
     to_port     = 443
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = var.outbound_https_cidrs
   }
   egress {
     description = "PostgreSQL to RDS"
@@ -141,6 +150,7 @@ resource "aws_security_group" "app" {
 
 resource "aws_security_group" "db" {
   name_prefix = "${var.name}-db-"
+  description = "PaySec database"
   vpc_id      = var.vpc_id
   ingress {
     description     = "PostgreSQL from the PaySec host only"
@@ -174,6 +184,7 @@ resource "aws_db_instance" "paysec" {
   allocated_storage            = 50
   max_allocated_storage        = 500
   storage_encrypted            = true
+  iam_database_authentication_enabled = true # allows it; PaySec itself signs in with the password from Secrets Manager
   kms_key_id                   = aws_kms_key.paysec.arn
   db_name                      = "paysec"
   username                     = "paysec"
@@ -190,6 +201,7 @@ resource "aws_db_instance" "paysec" {
   copy_tags_to_snapshot        = true
   auto_minor_version_upgrade   = true
   performance_insights_enabled = true
+  performance_insights_kms_key_id = aws_kms_key.paysec.arn
   lifecycle { ignore_changes = [final_snapshot_identifier] }
 }
 

@@ -23,7 +23,7 @@ VPC (existing, private subnets only)
 **You need:** Terraform 1.5+, AWS credentials with rights to create these resources, an existing VPC with two private subnets in different AZs and outbound internet through NAT (for the first image build and SSM), and an ACM certificate for the host name you'll use (for example `paysec.bank.internal`).
 
 1. Put the package zip (`paysec-review-product.zip`) next to the `product` folder, or set `package_file`.
-2. `cd deploy/aws/terraform && cp terraform.tfvars.example terraform.tfvars`, then edit the VPC, subnets, allowed networks and certificate.
+2. `cd deploy/aws/terraform && cp terraform.tfvars.example terraform.tfvars`, then edit the VPC, subnets, allowed networks, certificate, access-log bucket, and where the host may connect out (`outbound_https_cidrs`, usually your proxy).
 3. `terraform init && terraform plan`, then `terraform apply`.
 4. Point your internal DNS name at the `url` output (ALB DNS name).
 5. Get the first admin password from the Secrets Manager secret in `settings_secret_arn` (key `PAYSEC_ADMIN_PASSWORD`). Sign in, then add people or set up SSO.

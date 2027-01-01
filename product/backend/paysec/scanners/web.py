@@ -27,13 +27,13 @@ def _f(rule, sev, title, url, detail, fix, meaning="", impact=""):
 
 def _tls_version_accepted(host, port, version, address) -> bool:
     try:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+        ctx = trusted()
         ctx.minimum_version = version
         ctx.maximum_version = version
         with socket.create_connection((address, port), timeout=6) as s, ctx.wrap_socket(s, server_hostname=host):
             return True
+    except ssl.SSLCertVerificationError:
+        return True  # it got as far as sending a certificate, so the server did accept this version
     except Exception:
         return False
 

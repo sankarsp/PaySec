@@ -24,6 +24,16 @@ variable "allowed_cidrs" {
   type        = list(string)
 }
 
+variable "outbound_https_cidrs" {
+  description = "Where the PaySec host may connect out to over HTTPS. Best: your outbound proxy or VPC endpoints. No default, so that open internet access is a choice someone made."
+  type        = list(string)
+}
+
+variable "access_log_bucket" {
+  description = "Your existing S3 bucket for access logs (most banks have a central one). It must allow the S3 logging service to write to it."
+  type        = string
+}
+
 variable "acm_certificate_arn" {
   description = "ACM certificate for the PaySec host name (e.g. paysec.bank.internal)"
   type        = string

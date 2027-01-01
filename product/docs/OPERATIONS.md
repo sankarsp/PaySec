@@ -71,6 +71,13 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 
 No database change. The tool that builds the screens (Vite) is updated, because PaySec found a known weakness in the old one when it scanned itself. Outgoing firewall rules and public web ports are no longer reported as open admin ports.
 
+Everything PaySec found in its own code is fixed, so a scan of this repository now shows no findings:
+
+- **First sign-in:** the admin password is written to `first-sign-in.txt` in the data folder, readable only by that user, instead of the log.
+- **Terraform:** two new required settings, `outbound_https_cidrs` and `access_log_bucket`. Package bucket access is logged, database insights use your own key, and every firewall rule has a description.
+- **Kubernetes:** the image has a fixed version, and the pods run with their own group.
+- **Python:** code quoted in text or comments is no longer reported as running code. Card numbers and keys are still found wherever they are.
+
 ## Upgrading from 1.3.2 to 1.4.0
 
 No database change. **The next scan will show more findings**, mostly weak open-source packages that were there before but not known to PaySec.

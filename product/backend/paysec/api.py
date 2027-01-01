@@ -77,7 +77,10 @@ def startup():
             pw = os.environ.get("PAYSEC_ADMIN_PASSWORD") or secrets.token_urlsafe(12)
             db.add(D.User(username="admin", name="Administrator", roles=["admin"], password_hash=auth.hash_password(pw)))
             if not os.environ.get("PAYSEC_ADMIN_PASSWORD"):
-                print(f"\n*** First run: admin password is {pw} (change it after signing in) ***\n", flush=True)
+                note = Path(D.DATA_DIR, "first-sign-in.txt")
+                with os.fdopen(os.open(note, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+                    fh.write(f"User: admin\nPassword: {pw}\n\nChange it after signing in, then delete this file.\n")
+                print(f"\n*** First run: the sign-in details are in {note} (only this user can read it) ***\n", flush=True)
         db.commit()
     if DEMO and (old := db.query(D.User).filter_by(username="priya").first()) and not db.query(D.User).filter_by(username="sree").first():
         old.username, old.name = "sree", "Sree"  # the demo Security tester was called Priya Raman before

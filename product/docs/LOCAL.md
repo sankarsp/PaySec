@@ -24,7 +24,7 @@ To run it for real use instead of the demo, start it without demo people:
 .venv\Scripts\paysec serve        # Windows
 ```
 
-The first start prints a one-time admin password.
+The first start puts the admin sign-in details in `first-sign-in.txt` in the data folder. Only your user can read it. Change the password, then delete the file.
 
 ## Route 2: Docker Desktop (closest to a server install)
 
