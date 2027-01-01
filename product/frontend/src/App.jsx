@@ -61,10 +61,12 @@ export default function App() {
     api("/me").then(setMe).catch(() => setMe(null));
     api("/auth/config").then(setCfg).catch(() => {});
     const out = () => setMe(null);
+    const people = () => api("/auth/config").then(setCfg).catch(() => {});
+    window.addEventListener("paysec-people", people);
     window.addEventListener("paysec-signed-out", out);
     const hc = () => { const [p, prm] = location.hash.slice(1).split("/"); setPage(p || "dashboard"); setParam(prm || ""); };
     window.addEventListener("hashchange", hc);
-    return () => { window.removeEventListener("paysec-signed-out", out); window.removeEventListener("hashchange", hc); };
+    return () => { window.removeEventListener("paysec-people", people); window.removeEventListener("paysec-signed-out", out); window.removeEventListener("hashchange", hc); };
   }, []);
   const refreshQueue = useCallback(() => { if (me) api("/queue").then((q) => setQueueCount(q.filter((f) => f.status !== "new").length)).catch(() => {}); }, [me]);
   useEffect(() => { refreshQueue(); }, [me, page, refreshQueue]);

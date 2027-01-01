@@ -21,7 +21,7 @@ services:
 
   app:
     build: .
-    image: paysec-review:1.5.0
+    image: paysec-review:1.5.1
     restart: unless-stopped
     depends_on:
       db: {condition: service_healthy, required: false}
@@ -43,7 +43,7 @@ services:
 
   # Sealed scan sandbox: no network at all, code mounted read-only, non-root, no capabilities.
   scanner:
-    image: paysec-review:1.5.0
+    image: paysec-review:1.5.1
     restart: unless-stopped
     depends_on: [app]
     command: ["paysec", "worker", "--dir", "/sandbox"]

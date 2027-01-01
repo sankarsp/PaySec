@@ -279,7 +279,7 @@ export function Findings({ me, param, say, refreshQueue }) {
   const [open, setOpen] = useState(init.id || null);
   const [adding, setAdding] = useState(false);
   useEffect(() => { if (scans && !f.scan_id && scans.find((s) => s.status === "done")) setF((x) => ({ ...x, scan_id: String(scans.find((s) => s.status === "done").id) })); }, [scans]); // eslint-disable-line
-  const load = () => { if (!f.scan_id) return; const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString(); api("/findings?" + qs).then(setRows); };
+  const load = () => { if (!f.scan_id) return; const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString(); api("/findings?" + qs).then(setRows).catch(() => setRows([])); };
   useEffect(load, [f.scan_id, f.severity, f.area, f.status]); // eslint-disable-line
   const shown = useMemo(() => (rows || []).filter((r) => !f.q || `${r.title} ${r.file} ${r.project}`.toLowerCase().includes(f.q.toLowerCase())), [rows, f.q]);
   const areas = useMemo(() => [...new Set((rows || []).map((r) => r.area))].sort(), [rows]);
@@ -339,10 +339,12 @@ export function WebTests({ me, say, refreshQueue }) {
           <div><label htmlFor="wt-ref">Authorisation reference</label><input id="wt-ref" value={auth.authorisation_ref} onChange={(e) => setAuth({ ...auth, authorisation_ref: e.target.value })} placeholder="Change, ticket or email" /></div></>}</div>
       <p style={{ margin: "14px 0 6px" }}><b>{done} of {rows.length} done.</b> <span className="muted">{n("pass")} no issue · {n("issue")} with an issue · {n("na")} do not apply</span></p>
       <div className="wt-bar" role="img" aria-label={`${done} of ${rows.length} done`}><i style={{ width: (100 * done) / rows.length + "%" }} /></div>
-      <p className="muted small">Test by hand, on a test system, and only with permission. The code scan helps with the ones marked "also scanned", but a result here means a person tried it.</p>
+      <p className="muted small">Test by hand, on a test system, and only with permission. Some tests show what the scans already found, as a place to start. That never counts as done: a result here means a person tried it.</p>
       <select aria-label="Show" style={{ width: 220 }} value={only} onChange={(e) => setOnly(e.target.value)}><option value="">Show all</option>{Object.entries(WT).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</select></div>
     {["Server side", "Browser side", "Advanced"].map((g) => { const list = shown.filter((r) => r.group === g); return list.length ? (<div className="card" key={g} style={{ marginBottom: 14 }}><h3>{g} <span className="muted small">{list.length}</span></h3><table className="wt"><tbody>
       {list.map((r) => (<tr key={r.key}><td><b>{r.name}</b>{r.scanned && <span className="pill small" style={{ marginLeft: 8 }}>also scanned</span>}<div className="muted small">{r.try}</div>
+        {r.found > 0 ? <details className="small wt-found"><summary><b>The scans found {r.found} here.</b> {r.status === "todo" ? "Not tested by hand yet" : "See them"}</summary><ul>{r.found_first.map((f) => <li key={f.id}><a href={`#findings/scan_id=${f.scan_id}&id=${f.id}`}>{f.title}</a> <span className="mono muted">{f.file}{f.line ? ":" + f.line : ""}</span></li>)}{r.found > 5 && <li className="muted">and {r.found - 5} more on the Findings page</li>}</ul></details>
+          : r.scan_done && <div className="muted small">The last code scan found nothing here. That is not proof, so still test it.</div>}
         {edit?.key === r.key ? (<div style={{ marginTop: 8 }}><label htmlFor="wt-note">{edit.status === "na" ? "Why it does not apply" : "What you tried, and what happened"}</label><textarea id="wt-note" rows="2" value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} />{err && <div className="err">{err}</div>}
           <div className="row" style={{ marginTop: 8 }}><button className="btn sm" onClick={save}>Save result</button><button className="btn sm ghost" onClick={() => setEdit(null)}>Cancel</button></div></div>)
           : r.note && <div className="small" style={{ marginTop: 4 }}>{r.note} <span className="muted">· {r.tester}, {fmt(r.at)}</span></div>}</td>
@@ -400,7 +402,7 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
   const [until, setUntil] = useState("");
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
-  useEffect(() => { api("/findings/" + id).then(setF); }, [id]);
+  useEffect(() => { api("/findings/" + id).then(setF).catch(onClose); }, [id]); // eslint-disable-line
   if (!f) return <><div className="shade" onClick={onClose} /><div className="drawer muted">Loading…</div></>;
   const act = async (action) => {
     setErr("");
@@ -516,7 +518,7 @@ export function Settings({ me, say }) {
   const [err, setErr] = useState("");
   if (!s) return <Loading />;
   const L = s.licence;
-  const addUser = async () => { setErr(""); try { await api("/users", { method: "POST", body: nu }); setNu({ username: "", name: "", email: "", roles: ["dev"], password: "" }); reloadUsers(); say("User added"); } catch (e) { setErr(e.message); } };
+  const addUser = async () => { setErr(""); try { await api("/users", { method: "POST", body: nu }); setNu({ username: "", name: "", email: "", roles: ["dev"], password: "" }); reloadUsers(); window.dispatchEvent(new Event("paysec-people")); say("User added"); } catch (e) { setErr(e.message); } };
   const Yes = ({ v }) => <span className={v ? "ok" : "muted"}>{v ? "● Connected" : "○ Not configured"}</span>;
   return (<div className="grid g2" style={{ alignItems: "start" }}>
     <div className="card"><h3>Licence</h3><p>{L.message}</p>{L.customer && <p className="small muted">Edition {L.edition} · {L.seats} seats · expires {L.expires}</p>}
@@ -540,9 +542,12 @@ export function Settings({ me, say }) {
     <div className="card" style={{ gridColumn: "span 2" }}><h3>Deadlines (SLA)</h3><table><thead><tr><th>Severity</th><th>TISO confirms within</th><th>Fixed and re-tested within</th><th>If late, goes to</th></tr></thead><tbody>
       {SEVS.map((v) => <tr key={v}><td><Sev s={v} /></td><td>{s.sla.confirm[v]} working day{s.sla.confirm[v] > 1 ? "s" : ""}</td><td><b>{s.sla.fix[v]} working days</b></td><td>{s.sla.escalate[v]}</td></tr>)}</tbody></table>
       <p className="small muted">Sign-offs after the re-test: {s.sla.signoff} working days in total. A failed re-test does not reset the clock. Weekends{s.sla.holidays.length ? ` and ${s.sla.holidays.length} listed holidays` : ""} don't count. Your administrator can change these on the server.</p></div>
+    {!s.demo && <ChangePassword say={say} />}
     {users && <div className="card" style={{ gridColumn: "span 2" }}><h3>People and roles</h3>
-      <table><thead><tr><th>Username</th><th>Name</th><th>Roles</th><th>Active</th></tr></thead><tbody>
-        {users.map((u) => <tr key={u.id}><td>{u.username}</td><td>{u.name}</td><td>{u.roles.map((r) => ROLE_LABEL[r]).join(", ")}</td><td>{u.active ? "Yes" : "No"}</td></tr>)}</tbody></table>
+      <table><thead><tr><th>Username</th><th>Name</th><th>Roles</th><th>Access</th><th></th></tr></thead><tbody>
+        {users.map((u) => <PersonRow key={u.id} u={u} me={me} roles={s.roles} onChange={reloadUsers} say={say} />)}</tbody></table>
+      <p className="muted small"><b>Someone left?</b> Remove their access. They are signed out straight away, and their past sign-offs stay for the auditors. An account that was never used can be deleted.</p>
+      <h3 style={{ marginTop: 16 }}>Add a person</h3>
       <div className="grid g4" style={{ marginTop: 12 }}>
         <input placeholder="username" value={nu.username} onChange={(e) => setNu({ ...nu, username: e.target.value })} />
         <input placeholder="Full name" value={nu.name} onChange={(e) => setNu({ ...nu, name: e.target.value })} />
@@ -550,6 +555,43 @@ export function Settings({ me, say }) {
         <input type="password" placeholder="Password (12+ chars, or blank for SSO)" value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} />
       </div>{err && <div className="err">{err}</div>}<button className="btn sm" style={{ marginTop: 10 }} disabled={!nu.username || !nu.name} onClick={addUser}>Add person</button></div>}
   </div>);
+}
+
+/* One person: change roles, reset the password, remove or give back access, or delete an account that was never used. */
+function PersonRow({ u, me, roles, onChange, say }) {
+  const [mode, setMode] = useState("");
+  const [picked, setPicked] = useState(u.roles);
+  const [pw, setPw] = useState("");
+  const [err, setErr] = useState("");
+  const self = u.id === me.id;
+  const close = () => { setMode(""); setErr(""); setPw(""); setPicked(u.roles); };
+  const send = async (method, body, msg) => { setErr(""); try { await api("/users/" + u.id, { method, body }); close(); onChange(); window.dispatchEvent(new Event("paysec-people")); say(msg); } catch (e) { setErr(e.message); } };
+  return (<><tr><td>{u.username}</td><td>{u.name}{self && <span className="muted"> (you)</span>}</td><td>{u.roles.map((r) => ROLE_LABEL[r]).join(", ")}</td><td>{u.active ? <span className="ok">Yes</span> : <span className="muted">Removed</span>}</td>
+    <td className="row">{!mode && <><button className="btn sm ghost" onClick={() => setMode("roles")}>Change roles</button><button className="btn sm ghost" onClick={() => setMode("password")}>Reset password</button>
+      {!self && (u.active ? <button className="btn sm ghost" onClick={() => setMode("remove")}>Remove access</button> : <button className="btn sm ghost" onClick={() => send("PATCH", { active: true }, `${u.name} can sign in again`)}>Give back access</button>)}
+      {!self && <button className="btn sm ghost" onClick={() => setMode("delete")}>Delete</button>}</>}</td></tr>
+    {(mode || err) && <tr><td colSpan="5">
+      {mode === "roles" && <><div className="row">{Object.entries(roles).map(([k, v]) => <label key={k} style={{ fontWeight: 400, margin: 0, display: "inline-flex", alignItems: "center", gap: 6 }}><input type="checkbox" style={{ width: "auto" }} checked={picked.includes(k)} onChange={(e) => setPicked(e.target.checked ? [...picked, k] : picked.filter((x) => x !== k))} /> {v}</label>)}</div>
+        <div className="row" style={{ marginTop: 8 }}><button className="btn sm" disabled={!picked.length} onClick={() => send("PATCH", { roles: picked }, "Roles changed")}>Save roles</button><button className="btn sm ghost" onClick={close}>Cancel</button></div></>}
+      {mode === "password" && <><label htmlFor={"pw" + u.id}>New password for {u.name}, at least 12 characters. They are signed out everywhere.</label><input id={"pw" + u.id} type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} style={{ maxWidth: 320 }} />
+        <div className="row" style={{ marginTop: 8 }}><button className="btn sm" disabled={pw.length < 12} onClick={() => send("PATCH", { password: pw }, "Password reset")}>Reset password</button><button className="btn sm ghost" onClick={close}>Cancel</button></div></>}
+      {mode === "remove" && <><p style={{ margin: "0 0 8px" }}>Remove access for <b>{u.name}</b>? They are signed out now and can't sign in. Their history stays, and you can give access back.</p>
+        <div className="row"><button className="btn sm" onClick={() => send("PATCH", { active: false }, `${u.name} can no longer sign in`)}>Yes, remove access</button><button className="btn sm ghost" onClick={close}>Cancel</button></div></>}
+      {mode === "delete" && <><p style={{ margin: "0 0 8px" }}>Delete the account of <b>{u.name}</b>? This can't be undone. It works only if the account was never used for a scan or sign-off.</p>
+        <div className="row"><button className="btn sm" onClick={() => send("DELETE", undefined, `${u.name} was deleted`)}>Yes, delete</button><button className="btn sm ghost" onClick={close}>Cancel</button></div></>}
+      {err && <div className="err">{err}</div>}</td></tr>}</>);
+}
+
+function ChangePassword({ say }) {
+  const [v, setV] = useState({ current: "", new: "", again: "" });
+  const [err, setErr] = useState("");
+  const set = (k) => (e) => setV({ ...v, [k]: e.target.value });
+  const save = async () => { setErr(""); if (v.new !== v.again) { setErr("The two new passwords are different."); return; } try { await api("/me/password", { method: "POST", body: { current: v.current, new: v.new } }); setV({ current: "", new: "", again: "" }); say("Password changed"); } catch (e) { setErr(e.message); } };
+  return (<div className="card"><h3>Your password</h3>
+    <label htmlFor="pw-c">Current password</label><input id="pw-c" type="password" autoComplete="current-password" value={v.current} onChange={set("current")} />
+    <label htmlFor="pw-n">New password, at least 12 characters</label><input id="pw-n" type="password" autoComplete="new-password" value={v.new} onChange={set("new")} />
+    <label htmlFor="pw-a">New password again</label><input id="pw-a" type="password" autoComplete="new-password" value={v.again} onChange={set("again")} />
+    {err && <div className="err">{err}</div>}<button className="btn sm" style={{ marginTop: 10 }} disabled={!v.current || v.new.length < 12 || !v.again} onClick={save}>Change password</button></div>);
 }
 
 /* ------------------------------ Audit ------------------------------ */
