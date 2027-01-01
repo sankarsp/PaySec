@@ -33,7 +33,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: app
-          image: <ECR_IMAGE>:1.4.2
+          image: <ECR_IMAGE>:1.5.0
           args: ["paysec", "serve"]
           envFrom: [{secretRef: {name: paysec-env}}]
           env:
@@ -41,6 +41,7 @@ spec:
             - {name: PAYSEC_SANDBOX_DIR, value: /data/sandbox}
             - {name: PAYSEC_SCAN_ROOTS, value: /data/uploads,/data/samplepay}
             - {name: PAYSEC_SECURE_COOKIE, value: "1"}
+            - {name: PAYSEC_PROXY_HOPS, value: "1"}
           ports: [{containerPort: 8080, name: http}]
           readinessProbe: {httpGet: {path: /api/health, port: http}, periodSeconds: 10}
           livenessProbe: {httpGet: {path: /api/health, port: http}, periodSeconds: 30}
@@ -65,7 +66,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: scanner
-          image: <ECR_IMAGE>:1.4.2
+          image: <ECR_IMAGE>:1.5.0
           args: ["paysec", "worker", "--dir", "/data/sandbox"]
           env: [{name: PAYSEC_DATA, value: /data}, {name: TMPDIR, value: /work}]
           resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {cpu: "2", memory: 4Gi}}

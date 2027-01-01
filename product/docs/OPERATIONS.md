@@ -67,6 +67,21 @@ On the **Applications** page, a TISO, ITAO or administrator ticks who may see ea
 
 Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, for example `10.20.0.0/16,192.168.5.10`, and restart. List only what your testers are authorised to check.
 
+## Network results and addresses in the audit log
+
+**Network results.** PaySec does not scan networks. On **New scan → Network results**, import a Nessus export (`.nessus`) or an Nmap file (`-oX`). Each problem on each machine becomes one finding under **On-prem**. For Nmap, 25 or so risky open ports become findings; other open ports are only counted. Importing again keeps work in progress. A finding whose machine was scanned again but that wasn't seen is marked "Re-test it", never closed by itself. The file is not stored, because Nessus files can hold scan log-in details. Limits: 100 MB and 5,000 problems a file.
+
+**Addresses.** The audit log records the address a person signed in or acted from. Settings:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
+| `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
+
+## Upgrading from 1.4.2 to 1.5.0
+
+One column is added to the audit log automatically. New: network results and addresses, above. A website check or network results now show **next to** the newest code scan, instead of replacing it on the Dashboard. Behind a load balancer, set `PAYSEC_PROXY_HOPS`.
+
 ## Upgrading from 1.4.1 to 1.4.2
 
 No database change. Package files that try to overload the scanner with XML entities are made harmless. In this repository, every change and a weekly run are now scanned with PaySec itself, and any finding, even a low one, fails the check.

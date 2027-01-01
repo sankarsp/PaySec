@@ -7,25 +7,29 @@ import json
 import os
 import re
 import secrets
+import threading
+import time
 from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import selectinload
 
-from . import areas, auth, db as D, integrations, licence, netguard, report, runner, sla, triage, webtests, workflow
+from . import areas, auth, db as D, integrations, licence, netguard, network, report, runner, sla, triage, webtests, workflow
 from .auth import current_user, get_db, require
 from .engine import ALL_CHECKS, to_sarif
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.4.2"
+VERSION = "1.5.0"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -41,8 +45,26 @@ SEC_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "
                "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:"}
 
 
+PROXY_HOPS = int(os.environ.get("PAYSEC_PROXY_HOPS", "0"))
+
+
+def client_ip(peer: str, forwarded: str, hops: int | None = None) -> str:
+    """The address of the person's computer. X-Forwarded-For is believed only for the load balancers the administrator says are in front
+    (PAYSEC_PROXY_HOPS), counted from the right, because anyone can write the rest of that header."""
+    hops = PROXY_HOPS if hops is None else hops
+    chain = [x.strip() for x in forwarded.split(",") if x.strip()]
+    for value in ([chain[-hops]] if 0 < hops <= len(chain) else []) + [peer]:
+        try:
+            ip = ip_address(value.split("%")[0])
+            return str(getattr(ip, "ipv4_mapped", None) or ip)
+        except ValueError:
+            continue
+    return ""
+
+
 @app.middleware("http")
 async def headers(request: Request, call_next):
+    D.current_ip.set(client_ip(request.client.host if request.client else "", request.headers.get("x-forwarded-for", "")))
     resp = await call_next(request)
     for k, v in SEC_HEADERS.items():
         resp.headers.setdefault(k, v)
@@ -104,6 +126,17 @@ def startup():
     db.close()
     runner.poll_sandbox()
     runner.trivy_db_updater()
+    threading.Thread(target=_forget_ips_daily, daemon=True).start()
+
+
+def _forget_ips_daily():
+    while True:
+        try:
+            with D.SessionLocal() as db:
+                D.forget_old_ips(db)
+        except Exception as e:  # try again tomorrow; reading the audit log also does it
+            print(f"Could not remove old addresses from the audit log: {type(e).__name__}", flush=True)
+        time.sleep(86400)
 
 
 # ---------------- auth ----------------
@@ -140,6 +173,8 @@ def demo_switch(body: dict, response: Response, db=Depends(get_db)):
     if not u:
         raise HTTPException(404)
     _cookie(response, auth.new_session(db, u))
+    D.audit(db, u.username, "login", "demo: switched person")
+    db.commit()
     return user_out(u)
 
 
@@ -200,17 +235,22 @@ def triage_questions(u=Depends(current_user)):
     return triage.QUESTIONS
 
 
+SIDE = ("manual", "network", "url")  # shown next to the code scan; they never replace it
+
+
 def latest_scan(db, application_id: int) -> D.Scan | None:
     """The newest finished scan. Findings added by hand sit in their own record, used on its own only if nothing was scanned yet."""
     q = db.query(D.Scan).filter_by(application_id=application_id, status="done").order_by(D.Scan.id.desc())
-    return q.filter(D.Scan.kind != "manual").first() or q.first()
+    return q.filter(D.Scan.kind.notin_(SIDE)).first() or q.filter(D.Scan.kind != "manual").first() or q.first()
 
 
 def with_manual(db, s: D.Scan) -> list[int]:
-    """This scan plus the findings added by hand, if it is the application's latest scan. A new scan never drops them."""
-    m = db.query(D.Scan).filter_by(application_id=s.application_id, kind="manual").first()
+    """This scan plus the newest website check, network results and findings added by hand, if it is the application's latest scan. A new code scan never drops them."""
     latest = latest_scan(db, s.application_id)
-    return [s.id, m.id] if m and m.id != s.id and latest and latest.id == s.id else [s.id]
+    if not latest or latest.id != s.id:
+        return [s.id]
+    side = [db.query(D.Scan).filter_by(application_id=s.application_id, kind=k, status="done").order_by(D.Scan.id.desc()).first() for k in SIDE if k != s.kind]
+    return [s.id] + [x.id for x in side if x]
 
 
 def app_out(db, a: D.Application):
@@ -371,6 +411,71 @@ async def upload_scan(application_id: int = Form(...), authorised_by: str = Form
         raise HTTPException(400, str(e))
     zp.unlink()
     runner.start(s.id)
+    return scan_out(s)
+
+
+NEEDS_NEW_FINDING = ("closed",)  # fixed and signed off, but it is back
+
+
+@app.post("/api/network-import")
+async def network_import(application_id: int = Form(...), authorised_by: str = Form(..., min_length=3), authorisation_ref: str = Form(..., min_length=2),
+                         confirm_authorised: bool = Form(...), file: UploadFile = File(...), u=Depends(require("pentester")), db=Depends(get_db)):
+    """Results from Nessus or Nmap. Importing again updates what is there: work in progress is kept, and a problem that was closed and is back gets a new finding."""
+    if not confirm_authorised:
+        raise HTTPException(400, "Written authorisation from the network's owner is required for the scan these results came from.")
+    auth.check_app(db, u, application_id)
+    data = await file.read(network.MAX_MB * 1024 * 1024 + 1)
+    if len(data) > network.MAX_MB * 1024 * 1024:
+        raise HTTPException(413, f"The file is larger than {network.MAX_MB} MB. Split it by network or application.")
+    try:
+        res = await run_in_threadpool(network.read, data)
+    except network.BadFile as e:
+        raise HTTPException(400, str(e))
+    return await run_in_threadpool(_save_network, db, u, application_id, res, (file.filename or "results")[:200], authorised_by, authorisation_ref)
+
+
+def _save_network(db, u, application_id, res, filename, by, ref):
+    s = db.query(D.Scan).filter_by(application_id=application_id, kind="network").first()
+    if not s:
+        s = D.Scan(application_id=application_id, kind="network", target="Network results", status="done", checks=[], started_by=u.id, summary={},
+                   authorised_by=by, authorisation_ref=ref, finished_at=D.now())
+        db.add(s)
+        db.flush()
+    s.authorised_by, s.authorisation_ref, s.finished_at = by, ref, D.now()
+    old = {f.fingerprint: f for f in db.query(D.Finding).filter_by(scan_id=s.id).order_by(D.Finding.id)}  # the newest one wins
+    day, n = D.now().date().isoformat(), Counter()
+    for raw in res["findings"]:
+        if _has_secret(raw.snippet):
+            raw.snippet = "The tool's output looked like it held a real key or card number, so it is not stored here. See the original results."
+        raw.extra.update(last_seen=day, authorised_by=by, authorisation_ref=ref)
+        f = old.get(raw.fingerprint)
+        if f and f.status not in NEEDS_NEW_FINDING:
+            n["known"] += 1
+            f.file, f.snippet, f.extra = raw.file, raw.snippet, {**(f.extra or {}), **raw.extra, "not_seen": ""}
+            if f.status == "new":
+                f.severity = raw.severity
+            continue
+        if f:
+            n["back"] += 1
+            raw.extra["came_back_from"] = f.id
+        else:
+            n["added"] += 1
+        db.add(D.Finding(scan_id=s.id, application_id=application_id, **{k: getattr(raw, k) for k in (
+            "project", "rule_id", "area", "severity", "title", "file", "line", "snippet", "fix", "meaning", "impact", "cwe", "fingerprint", "code_hash", "extra")}))
+    now_seen, hosts = {r.fingerprint for r in res["findings"]}, set(res["hosts"])
+    for fp, f in old.items():  # only machines that were in this file, and only the same tool: silence about the rest proves nothing
+        x = f.extra or {}
+        if fp not in now_seen and x.get("engine") == res["tool"] and x.get("host") in hosts and f.status not in ("closed", "dismissed"):
+            n["not_seen"] += 1
+            f.extra = {**x, "not_seen": day}
+    db.flush()
+    c = Counter(x for (x,) in db.query(D.Finding.severity).filter_by(scan_id=s.id))
+    last = {"file": filename, "tool": res["tool"], "at": D.now().isoformat(), "by": u.name, "hosts": len(res["hosts"]), "info": res["info"],
+            **{k: n[k] for k in ("added", "known", "back", "not_seen")}}
+    s.summary = {"counts": {v: c.get(v, 0) for v in report.SEVS}, "projects": [{"name": "Network", "types": ["Imported"], "files": 0}], "project_order": ["Network"], "seconds": 0,
+                 "engines": {}, "suppressed": [], "last_import": last, "imports": ([last] + list((s.summary or {}).get("imports", [])))[:50]}
+    D.audit(db, u.username, "network_results_imported", f"application #{application_id} {filename} ({res['tool']}, {len(res['hosts'])} machines, {n['added']} new) authorised by {by} ({ref})")
+    db.commit()
     return scan_out(s)
 
 
@@ -703,7 +808,7 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
         projects[f.project]["risk"] += report.W[f.severity]
         projects[f.project][f.severity] += 1
     trend = []
-    for s in db.query(D.Scan).filter(D.Scan.status == "done", D.Scan.kind != "manual", D.Scan.application_id.in_([a.id for a in apps])).order_by(D.Scan.id).all()[-12:]:
+    for s in db.query(D.Scan).filter(D.Scan.status == "done", D.Scan.kind.notin_(SIDE), D.Scan.application_id.in_([a.id for a in apps])).order_by(D.Scan.id).all()[-12:]:
         trend.append({"scan": s.id, "app": s.application.name, "at": s.finished_at, **s.summary.get("counts", {})})
     lic = licence.status()
     return {
@@ -821,12 +926,13 @@ def settings(u=Depends(current_user)):
             "sso": {"enabled": auth.oidc_enabled(), "name": auth.OIDC["name"], "issuer": auth.OIDC["issuer"]},
             "sandbox": bool(runner.SANDBOX), "git_token": bool(os.environ.get("PAYSEC_GIT_TOKEN")), "scan_roots": runner.SCAN_ROOTS, "database": D.engine.url.get_backend_name(),
             "engines": external.available(), "roles": workflow.ROLES, "fp_reasons": workflow.FP_REASONS, "checks": ALL_CHECKS, "demo": DEMO,
-            "areas": areas.as_dicts(), "sla": sla.policy(), "max_risk_days": MAX_RISK_DAYS}
+            "ip_days": D.IP_DAYS, "areas": areas.as_dicts(), "sla": sla.policy(), "max_risk_days": MAX_RISK_DAYS}
 
 
 @app.get("/api/audit")
 def audit_log(u=Depends(require("tiso", "iso", "itao", "ciso", "admin")), db=Depends(get_db)):
-    return [{"at": a.at, "user": a.user, "action": a.action, "detail": a.detail}
+    D.forget_old_ips(db)
+    return [{"at": a.at, "user": a.user, "action": a.action, "detail": a.detail, "ip": a.ip}
             for a in db.query(D.AuditLog).order_by(D.AuditLog.id.desc()).limit(500)]
 
 

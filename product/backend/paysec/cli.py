@@ -83,7 +83,7 @@ def main(argv=None):
         if a.demo:
             os.environ["PAYSEC_DEMO"] = "1"
         print(f"PaySec Review on http://{a.host}:{a.port}", flush=True)
-        uvicorn.run("paysec.api:app", host=a.host, port=a.port, log_level="warning")
+        uvicorn.run("paysec.api:app", host=a.host, port=a.port, log_level="warning", proxy_headers=False)  # see client_ip in api.py
 
     elif a.cmd == "scan":
         supp = json.load(open(a.suppressions)) if a.suppressions else {}
