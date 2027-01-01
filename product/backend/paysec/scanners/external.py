@@ -275,7 +275,7 @@ def gitleaks(root: Path, project: str) -> tuple[list[Finding], str]:
             return [], f"failed (exit {r.returncode}): {(r.stderr or '').strip()[-200:]}"
         data = json.loads(Path(report).read_text(encoding="utf-8")) or []
     for g in data:
-        g["File"] = (g.get("File") or "").removeprefix(prefix)
+        g["File"] = _rel((g.get("File") or "")).split(os.path.basename(link) + "/", 1)[-1]  # everything after the random folder name
     findings = parse_gitleaks(data, root, project)
     return findings, f"ok · {len(findings)} findings"
 
