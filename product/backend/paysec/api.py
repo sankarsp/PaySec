@@ -25,7 +25,7 @@ from .engine import ALL_CHECKS, to_sarif
 from .scanners import external, rules
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -80,7 +80,7 @@ def startup():
                 print(f"\n*** First run: admin password is {pw} (change it after signing in) ***\n", flush=True)
         db.commit()
     if DEMO and (old := db.query(D.User).filter_by(username="priya").first()) and not db.query(D.User).filter_by(username="sree").first():
-        old.username, old.name = "sree", "Sree"  # the demo Pen tester was called Priya Raman before
+        old.username, old.name = "sree", "Sree"  # the demo Security tester was called Priya Raman before
         db.query(D.Event).filter_by(user_id=old.id).update({"user_name": "Sree"})
         db.commit()
     if DEMO:  # an older demo database gets any demo people added since
@@ -660,7 +660,7 @@ def my_queue(u=Depends(current_user), db=Depends(get_db)):
     rows = [f for f in db.query(D.Finding).options(selectinload(D.Finding.events)).filter(D.Finding.status.in_(wanted))
             if seen is None or f.application_id in seen]
     order = {s: i for i, s in enumerate(report.SEVS)}
-    # pen testers see "new" items as the bulk of their queue; show actionable non-new items first
+    # security testers see "new" items as the bulk of their queue; show actionable non-new items first
     rows.sort(key=lambda f: (f.status == "new", (sla.clock(f) or {}).get("state") != "overdue", order[f.severity], f.id))
     return [finding_out(f) for f in rows[:500]]
 

@@ -76,7 +76,7 @@ export function Dashboard({ go }) {
         <table><thead><tr><th>Project</th><th>Risk</th><th>Crit</th><th>High</th><th>Med</th><th>Low</th></tr></thead><tbody>
           {d.projects.map((p) => (<tr key={p.project}><td><b>{p.project}</b></td><td>{p.risk}</td><td>{p.critical}</td><td>{p.high}</td><td>{p.medium}</td><td>{p.low}</td></tr>))}
         </tbody></table></div>
-      <div className="card"><h3>Sign-off pipeline</h3><div className="sub">Pen tester → TISO → Dev → Re-test → TISO → ITAO → CISO (Critical and High)</div>
+      <div className="card"><h3>Sign-off pipeline</h3><div className="sub">Security tester → TISO → Dev → Re-test → TISO → ITAO → CISO (Critical and High)</div>
         <ResponsiveContainer width="100%" height={250}><BarChart data={funnel}>
           <XAxis dataKey="step" tick={{ fontSize: 11 }} interval={0} angle={-30} textAnchor="end" height={78} /><YAxis allowDecimals={false} /><Tooltip />
           <Bar dataKey="n" name="Findings" fill="#c9a227" radius={[4, 4, 0, 0]} />
@@ -146,7 +146,7 @@ function AccessPanel({ say }) {
   };
   const flip = (id) => setEdit({ ...edit, ids: edit.ids.includes(id) ? edit.ids.filter((x) => x !== id) : [...edit.ids, id] });
   return (<div className="card" style={{ marginTop: 14 }}><h3>Who can see each application</h3>
-    <p className="muted small">Pen testers, developers and viewers see only the applications they are ticked for. The TISO, ITAO, CISO and ISO see all of them. Every change is recorded in the audit log.</p>
+    <p className="muted small">Security testers, developers and viewers see only the applications they are ticked for. The TISO, ITAO, CISO and ISO see all of them. Every change is recorded in the audit log.</p>
     <table><thead><tr><th>Application</th><th>People with access</th><th></th></tr></thead><tbody>
       {d.applications.map((a) => edit && edit.id === a.id ? (<tr key={a.id}><td><b>{a.name}</b></td><td>
         {d.people.map((p) => <label key={p.id} className="q" style={{ fontWeight: 400 }}><input type="checkbox" checked={edit.ids.includes(p.id)} onChange={() => flip(p.id)} />{p.name} <span className="muted small">{p.roles.map((r) => ROLE_LABEL[r]).join(", ")}</span></label>)}
@@ -183,7 +183,7 @@ export function NewScan({ me, go, param, say }) {
     const t = setTimeout(() => api("/scans/" + scan.id).then(setScan), 900);
     return () => clearTimeout(t);
   }, [scan]);
-  if (!me.roles.includes("pentester")) return <div className="card">Only a Pen tester can start scans. Switch to a Pen tester to continue.</div>;
+  if (!me.roles.includes("pentester")) return <div className="card">Only a Security tester can start scans. Switch to a Security tester to continue.</div>;
   if (!apps) return <Loading />;
   const start = async () => {
     setErr("");
@@ -368,7 +368,7 @@ function AddFinding({ onClose, onAdded, preset }) {
 }
 
 const REAL = ["new", "reported", "confirmed", "fixed", "retest_passed", "tiso_approved", "itao_signed", "closed"];
-const realSteps = (sev) => ["Pen tester identifies", "TISO confirms", "Dev fixes", "Pen tester re-tests", "TISO approves", "ITAO signs off", ...(["critical", "high"].includes(sev) ? ["CISO final audit"] : [])];
+const realSteps = (sev) => ["Security tester identifies", "TISO confirms", "Dev fixes", "Security tester re-tests", "TISO approves", "ITAO signs off", ...(["critical", "high"].includes(sev) ? ["CISO final audit"] : [])];
 const RISK = ["ra_raised", "ra_accepted", "risk_accepted"];
 
 function FindingDrawer({ id, me, onClose, onChange, say }) {
@@ -416,7 +416,7 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
       <div data-tour="drawer-flow"><h3 style={{ marginTop: 18 }}>Sign-off</h3>
       {isRisk ? <div className="flow">{["TISO raises", "ITAO accepts", "ISO endorses", "Risk accepted · time-limited"].map((l, i) => { const at = f.status === "risk_accepted" ? 9 : RISK.indexOf(f.status) + 1; return <span key={l} className={i < at ? "done" : i === at ? "now" : ""}>{l}</span>; })}</div>
         : !isFp ? <div className="flow">{realSteps(f.severity).map((l, i) => <span key={l} className={f.status === "closed" || i < idx ? "done" : i === idx ? "now" : ""}>{l}</span>)}</div>
-        : <div className="flow">{["Pen tester proposes", "TISO approves", ...(f.severity === "critical" ? ["ISO endorses"] : []), "Dismissed · on record"].map((l, i) => {
+        : <div className="flow">{["Security tester proposes", "TISO approves", ...(f.severity === "critical" ? ["ISO endorses"] : []), "Dismissed · on record"].map((l, i) => {
           const at = { fp_proposed: 1, fp_tiso_approved: 2, dismissed: 9 }[f.status];
           return <span key={l} className={i < at ? "done" : i === at ? "now" : ""}>{l}</span>; })}</div>}
       <div><Status f={f} />{waitingOn && <span className="muted small"> · waiting on the {ROLE_LABEL[waitingOn]}</span>}</div>

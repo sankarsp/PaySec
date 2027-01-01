@@ -25,7 +25,7 @@ When two engines flag the same issue it appears once, marked *confirmed by* the 
 | Mobile | Android manifest and network config, iOS ATS, insecure storage, WebView bridges. |
 | Live HTTPS / API | TLS 1.0/1.1 accepted, certificate trust and expiry, HSTS/CSP/clickjacking headers, cookie flags, CORS. One page only: it does not follow links, fill in forms or look for SQL injection. |
 
-Plus a hands-free **guided tour** for demos (it drives the real app), the risk-based triage, the role-based **sign-off workflow** (Pen tester → TISO confirms → Dev → Pen tester re-test → TISO → ITAO → CISO final audit for Critical and High; working-day fix deadlines; time-limited risk acceptance; false positives with TISO approval and ISO endorsement for Criticals; segregation of duties; suppression on re-scan), the dashboard, the assessment report and board summary (print to PDF), SARIF, CSV, the **drive scanner** CLI and the **GitHub pull-request check**.
+Plus a hands-free **guided tour** for demos (it drives the real app), the risk-based triage, the role-based **sign-off workflow** (Security tester → TISO confirms → Dev → Security tester re-test → TISO → ITAO → CISO final audit for Critical and High; working-day fix deadlines; time-limited risk acceptance; false positives with TISO approval and ISO endorsement for Criticals; segregation of duties; suppression on re-scan), the dashboard, the assessment report and board summary (print to PDF), SARIF, CSV, the **drive scanner** CLI and the **GitHub pull-request check**.
 
 ## Run it
 

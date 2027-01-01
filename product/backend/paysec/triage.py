@@ -20,7 +20,7 @@ QUESTIONS = [
 def tier(answers: dict) -> tuple[str, int]:
     score = sum(q["weight"] for q in QUESTIONS if answers.get(q["id"]))
     if score >= 12 or (answers.get("payments") and answers.get("internet")):
-        return "Tier 1 · full review: automated scan + manual pen test, every release", score
+        return "Tier 1 · full review: automated scan + full Security Test with an independent penetration test, every release", score
     if score >= 6:
-        return "Tier 2 · automated scan every release + annual pen test", score
+        return "Tier 2 · automated scan every release + Security Test every year", score
     return "Tier 3 · automated scan quarterly", score

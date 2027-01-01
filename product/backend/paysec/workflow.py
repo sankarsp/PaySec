@@ -1,12 +1,12 @@
 """Role-based sign-off workflow with segregation of duties.
 
-Real issue:      Pen tester reports -> TISO confirms it is real (the fix clock starts) -> Dev fixes
-                 -> Pen tester re-tests (the clock stops) -> TISO approves -> ITAO signs off.
+Real issue:      Security tester reports -> TISO confirms it is real (the fix clock starts) -> Dev fixes
+                 -> Security tester re-tests (the clock stops) -> TISO approves -> ITAO signs off.
                  Critical and High then go to the CISO for the final audit, who closes them or sends them
                  back to the TISO. Medium and Low close with the ITAO. A failed re-test goes back to Dev.
 Risk acceptance: If a fix can't make its date, the TISO raises it with an end date, the ITAO accepts it
                  and the ISO endorses it. When it ends, the finding goes back to Dev.
-False positive:  Pen tester proposes with reason + evidence -> TISO approves or rejects.
+False positive:  Security tester proposes with reason + evidence -> TISO approves or rejects.
                  A Critical also needs the ISO (second line) to endorse the dismissal.
                  The ISO can challenge any dismissal, which sends it back to the TISO.
 Suppression:     An approved false positive isn't raised again while its code is unchanged.
@@ -15,12 +15,12 @@ Segregation:     One person can't act in two different roles on the same finding
 from __future__ import annotations
 
 ROLES = {
-    "pentester": "Pen tester", "dev": "Dev", "tiso": "TISO", "itao": "ITAO", "ciso": "CISO", "iso": "ISO",
+    "pentester": "Security tester", "dev": "Dev", "tiso": "TISO", "itao": "ITAO", "ciso": "CISO", "iso": "ISO",
     "admin": "Admin", "viewer": "Viewer",
 }
 
 STATUS_LABEL = {
-    "new": "New · awaiting pen tester review",
+    "new": "New · awaiting security tester review",
     "reported": "Reported · awaiting TISO confirmation",
     "confirmed": "Confirmed by TISO · with Dev to fix",
     "fixed": "Fixed by Dev · awaiting re-test",

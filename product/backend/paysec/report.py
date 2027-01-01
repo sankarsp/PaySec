@@ -79,8 +79,8 @@ The counts above are confirmed findings only.{% if suppressed %} {{ suppressed|l
 </tbody></table>
 
 <h2>5. Dismissed as false positives</h2>
-<p class="muted">Dismissed findings stay on the record. Each was proposed by a Pen tester with evidence and approved by the TISO; Criticals were also endorsed by the ISO.</p>
-<table><thead><tr><th>Finding</th><th>Location</th><th>Reason and evidence</th><th>Pen tester</th><th>TISO</th><th>ISO</th></tr></thead><tbody>
+<p class="muted">Dismissed findings stay on the record. Each was proposed by a Security tester with evidence and approved by the TISO; Criticals were also endorsed by the ISO.</p>
+<table><thead><tr><th>Finding</th><th>Location</th><th>Reason and evidence</th><th>Security tester</th><th>TISO</th><th>ISO</th></tr></thead><tbody>
 {% for f in dismissed %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span> {{ f.title }}</td><td class="mono">{{ f.project }}/{{ f.file }}:{{ f.line }}</td><td><b>{{ f.fp_reason }}</b><br>{{ f.fp_evidence }}</td><td>{{ who(f,'fp_propose') }}</td><td>{{ who(f,'fp_approve') }}</td><td>{{ who(f,'iso_endorse') or ('n/a' if f.severity != 'critical' else '') }}</td></tr>{% else %}<tr><td colspan="6">None.</td></tr>{% endfor %}
 </tbody></table>
 

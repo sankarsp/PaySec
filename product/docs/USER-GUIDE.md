@@ -4,7 +4,7 @@
 
 | Role | Does |
 |---|---|
-| **Pen tester** | Starts scans, reviews new findings, reports real issues, re-tests fixes, proposes false positives with evidence |
+| **Security tester** | Starts scans, reviews new findings, reports real issues, re-tests fixes, proposes false positives with evidence |
 | **Dev** | Fixes the issue and says what changed |
 | **TISO** | Confirms an issue is real (this starts the fix clock); approves fixes; raises risk acceptances; approves or rejects proposed false positives |
 | **ITAO** | Gives the final sign-off, which closes Medium and Low findings; accepts risk |
@@ -15,11 +15,11 @@
 
 One person can't act in two different roles on the same finding.
 
-Pen testers, developers and viewers see only the applications they were given. A TISO, ITAO or administrator sets this on the **Applications** page.
+Security testers, developers and viewers see only the applications they were given. A TISO, ITAO or administrator sets this on the **Applications** page.
 
 ## A finding's journey
 
-**Real issue:** New → *Pen tester reports* → *TISO confirms* → *Dev marks fixed* → *Pen tester re-tests* (fail sends it back to Dev) → *TISO approves* → *ITAO signs off*. Medium and Low close there. Critical and High go to the *CISO for the final audit*, who closes them or sends them back to the TISO.
+**Real issue:** New → *Security tester reports* → *TISO confirms* → *Dev marks fixed* → *Security tester re-tests* (fail sends it back to Dev) → *TISO approves* → *ITAO signs off*. Medium and Low close there. Critical and High go to the *CISO for the final audit*, who closes them or sends them back to the TISO.
 
 **Deadlines (working days):**
 
@@ -34,14 +34,14 @@ The fix clock starts when the TISO confirms the issue and stops when the re-test
 
 **Risk acceptance:** if a fix can't make its date, *TISO raises it* with a reason and an end date (90 days at most by default) → *ITAO accepts* → *ISO endorses*. When the date passes it shows as overdue, and the TISO ends it, which sends the finding back to Dev.
 
-**False positive:** *Pen tester proposes* (reason + evidence) → *TISO approves or rejects*. A Critical also needs the *ISO to endorse*. The ISO can challenge any dismissal, which sends it back to the TISO. Dismissed findings stay on the record and are suppressed on later scans while their code is unchanged.
+**False positive:** *Security tester proposes* (reason + evidence) → *TISO approves or rejects*. A Critical also needs the *ISO to endorse*. The ISO can challenge any dismissal, which sends it back to the TISO. Dismissed findings stay on the record and are suppressed on later scans while their code is unchanged.
 
 ## Everyday tasks
 
 - **Start a scan:** New scan → choose the application and what to scan → fill in the authorisation → Run security scan.
 - **See what's waiting on you:** My queue.
 - **Find something:** Findings → filter by scan, severity, area or status, or search.
-- **Add a finding by hand:** as a Pen tester, open **Findings** → **Add a finding by hand**. Use it for the areas a scanner can't test: DAST & API, 2FA, Data localization, Runtime, On-prem and Legacy. It goes straight to the TISO with the same deadlines and sign-off, and stays with the application when you scan again. Real keys and card numbers are refused.
+- **Add a finding by hand:** as a Security tester, open **Findings** → **Add a finding by hand**. Use it for the areas a scanner can't test: DAST & API, 2FA, Data localization, Runtime, On-prem and Legacy. It goes straight to the TISO with the same deadlines and sign-off, and stays with the application when you scan again. Real keys and card numbers are refused.
 - **Test the web app and its APIs by hand:** open **Web & API tests**. It lists 31 attack types. For each one, record *No issue* (with what you tried), *Issue found* (opens the finding form) or *Does not apply* (with the reason). The results go into the assessment report. The topic names follow the public list at https://portswigger.net/web-security/all-topics, which also has free lessons. PaySec Review is not connected with PortSwigger.
 - **See what is covered:** **New scan** → **All 19 review areas**.
 - **Raise a ticket:** open a finding → Create Jira issue / ServiceNow ticket (if your admin has connected them).

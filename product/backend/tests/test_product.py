@@ -59,7 +59,7 @@ def test_full_signoff_and_false_positive_flow():
         real = next(f for f in fs if f["severity"] == "high")
         crit = next(f for f in fs if f["severity"] == "critical" and f["rule_id"] == "SEC-002")
 
-        # Real issue: pen tester -> dev -> pen tester -> TISO -> ITAO
+        # Real issue: security tester -> dev -> security tester -> TISO -> ITAO
         assert c.post(f"/api/findings/{real['id']}/action", json={"action": "report"}).status_code == 200
         login(c, "dev")
         assert c.post(f"/api/findings/{real['id']}/action", json={"action": "mark_fixed", "comment": "Too early"}).status_code == 409  # TISO confirms first

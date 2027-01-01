@@ -61,11 +61,15 @@ All optional. Set them as server environment variables and restart.
 
 ## Who can see what
 
-On the **Applications** page, a TISO, ITAO or administrator ticks who may see each application. Pen testers, developers and viewers see nothing until they are ticked. Someone who adds an application gets access to it. People who arrive through single sign-on with no mapped group become viewers, and also see nothing until they are given an application.
+On the **Applications** page, a TISO, ITAO or administrator ticks who may see each application. Security testers, developers and viewers see nothing until they are ticked. Someone who adds an application gets access to it. People who arrive through single sign-on with no mapped group become viewers, and also see nothing until they are given an application.
 
 ## Live website checks on internal systems
 
 Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, for example `10.20.0.0/16,192.168.5.10`, and restart. List only what your testers are authorised to check.
+
+## Upgrading from 1.3.1 to 1.3.2
+
+Wording only: the Pen tester role is now called Security tester. People, access and history are unchanged, and single sign-on mappings still use `pentester`.
 
 ## Upgrading from 1.3.0 to 1.3.1
 
