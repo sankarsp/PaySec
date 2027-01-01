@@ -208,3 +208,24 @@ def test_wrong_repository_address_is_refused_before_a_scan_starts():
             r = c.post("/api/scans", json={"kind": "git", "target": target, "authorised_by": "SP Sankar", "authorisation_ref": "T-1", "confirm_authorised": True})
             assert r.status_code == 400 and says in r.json()["detail"], (target, r.text)
         assert before == (len(c.get("/api/scans").json()), len(c.get("/api/applications").json()))  # nothing left behind
+
+
+def test_every_application_can_say_whether_it_needs_a_security_test(tmp_path):
+    with TestClient(app) as c:
+        w = Work(c, "Zed Rescan T", tmp_path / "t")
+        w.write(a="eval(x)\n")
+        c.post("/api/auth/demo-switch", json={"username": "sree"})
+        r = c.post("/api/scans", json={"kind": "path", "target": str(w.folder), "authorised_by": "SP Sankar", "authorisation_ref": "T-1", "confirm_authorised": True}).json()
+        aid = r["application_id"]
+        get = lambda: next(a for a in c.get("/api/applications").json() if a["id"] == aid)
+        assert get()["risk"] is None and get()["tier"] == ""  # a scan does not answer for you
+        put = lambda **a: c.put(f"/api/applications/{aid}/triage", json={"answers": a})
+        assert put().json()["risk"]["level"] == "low"  # answered: none of these
+        assert put(pci=True, mobile=True).json()["risk"] == {**get()["risk"], "score": 5, "level": "medium"}
+        assert put(internet=True, payments=True).json()["risk"]["level"] == "high"  # score 7, but it is internet-facing and moves money
+        assert put(**{q["id"]: True for q in c.get("/api/triage/questions").json()["questions"]}).json()["risk"]["level"] == "critical"
+        assert put(nonsense=True).status_code == 400
+        c.post("/api/auth/demo-switch", json={"username": "dev"})
+        assert put(pci=False).status_code == 403
+        c.post("/api/auth/demo-switch", json={"username": "ciso"})
+        assert any(x["action"] == "triage_answered" and "high (7) -> critical (43)" in x["detail"] for x in c.get("/api/audit").json())

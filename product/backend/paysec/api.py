@@ -114,15 +114,19 @@ def startup():
                 db.add(D.User(username=u, name=n, roles=r, password_hash=auth.hash_password("demo")))
         db.commit()
     if DEMO and not db.query(D.Application).count():
-        answers = {q["id"]: True for q in triage.QUESTIONS if q["id"] not in ("eol", "admin")}
-        t, _ = triage.tier(answers)
+        answers = {q["id"]: True for q in triage.QUESTIONS if q["id"] not in ("eol", "admin", "nomfa", "lapsed")}
+        answers = triage.clean(answers)
         a = D.Application(name="SamplePay", description="Deliberately vulnerable demo estate: payments API, mobile wallet, website.",
-                          business_owner="Head of Payments (demo)", triage=answers, tier=t)
+                          business_owner="Head of Payments (demo)", triage=answers, tier=triage.label(answers))
         db.add(a)
         db.flush()
         for x in db.query(D.User).filter(D.User.username.in_(["sree", "sam", "dev", "viewer"])):
             db.add(D.AppAccess(application_id=a.id, user_id=x.id, given_by="demo"))
         db.commit()
+    for a in db.query(D.Application):  # the questions changed in 1.5.5; earlier answers are kept and scored again
+        if a.tier != (t := triage.label(a.triage)):
+            a.tier = t
+    db.commit()
     db.close()
     runner.poll_sandbox()
     runner.trivy_db_updater()
@@ -249,7 +253,7 @@ class AppIn(BaseModel):
 
 @app.get("/api/triage/questions")
 def triage_questions(u=Depends(current_user)):
-    return triage.QUESTIONS
+    return {"questions": triage.QUESTIONS, "levels": triage.LEVELS, "max": triage.MAX_SCORE, "must": triage.MUST}
 
 
 SIDE = ("manual", "network", "url")  # shown next to the code scan; they never replace it
@@ -276,7 +280,7 @@ def app_out(db, a: D.Application):
     open_counts = Counter(f.severity for f in db.query(D.Finding).filter(D.Finding.application_id == a.id,
                           D.Finding.status.in_(workflow.OPEN_STATUSES)).all() if f.scan_id in ids)
     return {"id": a.id, "name": a.name, "description": a.description, "business_owner": a.business_owner, "triage": a.triage,
-            "tier": a.tier, "created_at": a.created_at, "last_scan": last.id if last else None,
+            "tier": a.tier, "risk": triage.result(a.triage), "created_at": a.created_at, "last_scan": last.id if last else None,
             "last_scan_at": last.finished_at if last else None, "open": {s: open_counts.get(s, 0) for s in report.SEVS}}
 
 
@@ -288,12 +292,32 @@ def list_apps(u=Depends(current_user), db=Depends(get_db)):
 
 @app.post("/api/applications")
 def create_app(body: AppIn, u=Depends(require("pentester", "tiso", "itao")), db=Depends(get_db)):
-    t, score = triage.tier(body.triage)
-    a = D.Application(name=body.name, description=body.description, business_owner=body.business_owner, triage=body.triage, tier=t)
+    answers = triage.clean(body.triage) if body.triage else {}
+    a = D.Application(name=body.name, description=body.description, business_owner=body.business_owner, triage=answers, tier=triage.label(answers))
     db.add(a)
     db.flush()
     db.add(D.AppAccess(application_id=a.id, user_id=u.id, given_by=u.username))
     D.audit(db, u.username, "application_created", body.name)
+    db.commit()
+    return app_out(db, a)
+
+
+class TriageIn(BaseModel):
+    answers: dict[str, bool]
+
+
+@app.put("/api/applications/{aid}/triage")
+def set_triage(aid: int, body: TriageIn, u=Depends(require("pentester", "tiso", "itao")), db=Depends(get_db)):
+    a = db.get(D.Application, aid) or _404()
+    auth.check_app(db, u, aid)
+    if unknown := set(body.answers) - {q["id"] for q in triage.QUESTIONS}:
+        raise HTTPException(400, f"Unknown question: {sorted(unknown)[0]}")
+    before = triage.result(a.triage)
+    a.triage = triage.clean(body.answers)
+    a.tier, r = triage.label(a.triage), triage.result(a.triage)
+    was = f"{before['level']} ({before['score']})" if before else "not answered"
+    yes = ", ".join(k for k, v in a.triage.items() if v) or "none"
+    D.audit(db, u.username, "triage_answered", f"{a.name}: {was} -> {r['level']} ({r['score']}). Yes to: {yes}")
     db.commit()
     return app_out(db, a)
 
@@ -385,7 +409,7 @@ def _application_for(db, u, kind: str, target: str) -> int:
                 return a.id
     taken = {x.name.lower() for x in mine}
     name = next((n for n in names if n.lower() not in taken), f"{names[-1]} ({len(taken) + 1})")
-    a = D.Application(name=name, description=f"Added by a scan of {target}"[:500], triage={}, tier=triage.tier({})[0])
+    a = D.Application(name=name, description=f"Added by a scan of {target}"[:500], triage={}, tier="")
     db.add(a)
     db.flush()
     db.add(D.AppAccess(application_id=a.id, user_id=u.id, given_by=u.username))

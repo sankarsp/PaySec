@@ -79,11 +79,11 @@ export function Dashboard({ go, param }) {
             onClick={(x) => go("findings", inScan + "severity=" + x.name)} cursor="pointer">
             {sevData.map((x) => <Cell key={x.name} fill={SEV_COL[x.name]} />)}
           </Pie><Tooltip /><Legend />
-          <text x="50%" y="45%" textAnchor="middle" dominantBaseline="middle" style={{ fontSize: 26, fontWeight: 800, fill: "#1b2a41" }}>{total}</text>
+          <text x="50%" y="45%" textAnchor="middle" dominantBaseline="middle" style={{ fontSize: 26, fontWeight: 800, fill: "#1b2a47" }}>{total}</text>
         </PieChart></ResponsiveContainer></div>
       <div className="card" style={{ gridColumn: "span 2" }} data-tour="areas"><h3>Where the risk is</h3><div className="sub">Open findings by area, stacked by severity</div>
         <ResponsiveContainer width="100%" height={210}><BarChart data={d.areas} layout="vertical" margin={{ left: 20 }}>
-          <XAxis type="number" allowDecimals={false} /><YAxis type="category" dataKey="area" width={90} /><Tooltip /><Legend />
+          <XAxis type="number" allowDecimals={false} /><YAxis type="category" dataKey="area" width={110} interval={0} tick={{ fontSize: 11 }} /><Tooltip /><Legend />
           {SEVS.map((s) => <Bar key={s} dataKey={s} stackId="a" fill={SEV_COL[s]} onClick={(x) => go("findings", inScan + "area=" + x.area)} cursor="pointer" />)}
         </BarChart></ResponsiveContainer></div>
     </div>
@@ -95,7 +95,7 @@ export function Dashboard({ go, param }) {
       <div className="card"><h3>Sign-off pipeline</h3><div className="sub">Security tester → TISO → Dev → Re-test → TISO → ITAO → CISO (Critical and High)</div>
         <ResponsiveContainer width="100%" height={250}><BarChart data={funnel}>
           <XAxis dataKey="step" tick={{ fontSize: 11 }} interval={0} angle={-30} textAnchor="end" height={78} /><YAxis allowDecimals={false} /><Tooltip />
-          <Bar dataKey="n" name="Findings" fill="#c9a227" radius={[4, 4, 0, 0]} />
+          <Bar dataKey="n" name="Findings" fill="#2f5d94" radius={[4, 4, 0, 0]} />
         </BarChart></ResponsiveContainer></div>
     </div>
     {d.trend.length > 1 && <div className="card" style={{ marginBottom: 14 }}><h3>Trend across scans</h3>
@@ -111,35 +111,55 @@ export function Dashboard({ go, param }) {
 }
 
 /* ------------------------------ Applications + triage ------------------------------ */
+const LEVEL = { critical: "Critical risk", high: "High risk", medium: "Medium risk", low: "Low risk" };
+function riskOf(T, answers) {
+  const score = T.questions.reduce((n, q) => n + (answers[q.id] ? q.weight : 0), 0);
+  const [, level, needs] = T.levels.find((x) => score >= x[0]);
+  return ["medium", "low"].includes(level) && answers.internet && answers.payments ? { score, level: "high", needs: T.must } : { score, level, needs };
+}
+function Triage({ T, answers, onChange }) {
+  const r = riskOf(T, answers);
+  const secs = [...new Set(T.questions.map((q) => q.section))];
+  return (<><p className="muted">Not every application needs a full Security Test. It is mainly for <b>customer-facing applications that work outside the bank network</b>. Internal ones usually get automated scanning. Tick everything that is true. The total sets the risk level and the testing it needs.</p>
+    <div className="triage"><div>{secs.map((sec) => { const qs = T.questions.filter((q) => q.section === sec); return (<div key={sec} className="trsec"><h4>{sec}<span className="muted small">{qs.filter((q) => answers[q.id]).length} of {qs.length} ticked</span></h4>
+      {qs.map((q) => (<div key={q.id} className="trq"><label><input type="checkbox" checked={!!answers[q.id]} onChange={(e) => onChange({ ...answers, [q.id]: e.target.checked })} /><span>{q.text}</span><b>+{q.weight}</b></label>
+        <details><summary>What this means</summary><p>{q.means}</p><p><b>If it goes wrong:</b> {q.impact}</p></details></div>))}</div>); })}</div>
+      <div className="trres" style={{ borderTopColor: SEV_COL[r.level] }} data-testid="risk" aria-live="polite"><div className="trscore"><b>{r.score}</b> of {T.max}</div><div className="trbar"><i style={{ width: `${(100 * r.score) / T.max}%`, background: SEV_COL[r.level] }} /></div>
+        <h3 style={{ color: SEV_COL[r.level] }}>{LEVEL[r.level]}</h3><p>{r.needs}</p><p className="muted small">Low 0 to 3 · Medium 4 to 8 · High 9 to 15 · Critical 16 and over. Internet-facing and moves money is always at least High. These weights are a starting point, so agree them with your risk team.</p></div></div></>);
+}
 export function Applications({ me, go, say }) {
   const [apps, reload] = useLoad(() => api("/applications"));
-  const [qs] = useLoad(() => api("/triage/questions"));
+  const [T] = useLoad(() => api("/triage/questions"));
   const [form, setForm] = useState(null);
   const [err, setErr] = useState("");
+  const open = (f) => { setErr(""); setForm(f); window.scrollTo(0, 0); };
   const save = async () => {
     setErr("");
-    try { await api("/applications", { method: "POST", body: form }); setForm(null); reload(); say("Application added"); } catch (e) { setErr(e.message); }
+    try {
+      if (form.id) await api(`/applications/${form.id}/triage`, { method: "PUT", body: { answers: form.triage } });
+      else await api("/applications", { method: "POST", body: form });
+      setForm(null); reload(); say(form.id ? "Answers saved" : "Application added");
+    } catch (e) { setErr(e.message); }
   };
   const canAdd = me.roles.some((r) => ["pentester", "tiso", "itao"].includes(r));
   const canGive = me.roles.some((r) => ["admin", "tiso", "itao"].includes(r));
   if (!apps) return <Loading />;
+  const todo = apps.filter((a) => !a.risk).length;
   return (<>
-    <div className="row" style={{ marginBottom: 12 }}><div className="muted">Each application gets a risk-based triage that sets how deep its review goes.</div><div style={{ flex: 1 }} />
-      {canAdd && !form && <button className="btn" onClick={() => setForm({ name: "", description: "", business_owner: "", triage: {} })}>Add application</button>}</div>
-    {form && qs && (<div className="card" style={{ marginBottom: 14 }}>
-      <h3>New application · eligibility and risk-based triage</h3>
-      <div className="grid g3"><div><label>Name</label><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
-        <div><label>Business owner</label><input value={form.business_owner} onChange={(e) => setForm({ ...form, business_owner: e.target.value })} /></div>
-        <div><label>What it does</label><input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div></div>
-      <label style={{ marginTop: 16 }}>Tick everything that applies</label>
-      {[...new Set(qs.map((q) => q.section))].map((sec) => (<div key={sec}><div className="muted small" style={{ marginTop: 10, fontWeight: 700 }}>{sec}</div>
-        {qs.filter((q) => q.section === sec).map((q) => (<label key={q.id} className="q" style={{ fontWeight: 400 }}>
-          <input type="checkbox" checked={!!form.triage[q.id]} onChange={(e) => setForm({ ...form, triage: { ...form.triage, [q.id]: e.target.checked } })} />{q.text}</label>))}</div>))}
+    {!form && <div className="row" style={{ marginBottom: 12 }}><div><h3 style={{ margin: 0 }}>Does each application need a Security Test?</h3><div className="muted">Answer a few questions about it. The score sets how deep its review goes.{todo > 0 && <b> {todo} not answered yet.</b>}</div></div><div style={{ flex: 1 }} />
+      {canAdd && <button className="btn" onClick={() => open({ name: "", description: "", business_owner: "", triage: {} })}>Add application</button>}</div>}
+    {form && T && (<div className="card" style={{ marginBottom: 14 }}>
+      <h3>{form.id ? `Does ${form.name} need a Security Test?` : "New application: does it need a Security Test?"}</h3>
+      {!form.id && <div className="grid g3"><div><label htmlFor="app-name">Name</label><input id="app-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+        <div><label htmlFor="app-owner">Business owner</label><input id="app-owner" value={form.business_owner} onChange={(e) => setForm({ ...form, business_owner: e.target.value })} /></div>
+        <div><label htmlFor="app-what">What it does</label><input id="app-what" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div></div>}
+      <Triage T={T} answers={form.triage} onChange={(triage) => setForm({ ...form, triage })} />
       {err && <div className="err">{err}</div>}
-      <div className="row" style={{ marginTop: 14 }}><button className="btn" disabled={!form.name} onClick={save}>Save and set review tier</button><button className="btn ghost" onClick={() => setForm(null)}>Cancel</button></div>
+      <div className="row" style={{ marginTop: 14 }}><button className="btn gold" disabled={!form.name} onClick={save}>{form.id ? "Save answers" : "Add application"}</button><button className="btn ghost" onClick={() => setForm(null)}>Cancel</button></div>
     </div>)}
-    <div className="card"><table><thead><tr><th>Application</th><th>Review tier</th><th>Owner</th><th>Open (latest scan)</th><th>Last scan</th><th></th></tr></thead><tbody>
-      {apps.map((a, ai) => (<tr key={a.id}><td><b>{a.name}</b><div className="muted small">{a.description}</div></td><td data-tour={ai === 0 ? "tier" : undefined}>{a.tier}</td><td>{a.business_owner}</td>
+    <div className="card"><table><thead><tr><th>Application</th><th>Security Test needed?</th><th>Owner</th><th>Open (latest scan)</th><th>Last scan</th><th></th></tr></thead><tbody>
+      {apps.map((a, ai) => (<tr key={a.id}><td><b>{a.name}</b><div className="muted small">{a.description}</div></td><td data-tour={ai === 0 ? "tier" : undefined} style={{ maxWidth: 340 }}>{a.risk ? <><b style={{ color: SEV_COL[a.risk.level] }}>{LEVEL[a.risk.level]}</b> <span className="muted small">{a.risk.score} of {a.risk.max}</span><div className="small">{a.risk.needs}</div></> : <b>Not answered yet</b>}
+          {canAdd && <div><button className={"btn sm" + (a.risk ? " ghost" : " gold")} style={{ marginTop: 6 }} onClick={() => open({ id: a.id, name: a.name, triage: a.triage || {} })}>{a.risk ? "Change answers" : "Answer the questions"}</button></div>}</td><td>{a.business_owner}</td>
         <td>{SEVS.map((s) => a.open[s] ? <span key={s} style={{ marginRight: 6 }}><Sev s={s} /> {a.open[s]}</span> : null)}</td>
         <td>{a.last_scan_at ? fmt(a.last_scan_at) : <span className="muted">never</span>}</td>
         <td className="row">{me.roles.includes("pentester") && <button className="btn sm" onClick={() => go("scan", a.id)}>Scan</button>}{a.last_scan && <button className="btn sm ghost" onClick={() => go("findings", "scan_id=" + a.last_scan)}>Findings</button>}</td></tr>))}

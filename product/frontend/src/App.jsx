@@ -4,7 +4,7 @@ import { Dashboard, Applications, NewScan, Findings, Queue, Reports, Settings, A
 import Tour from "./Tour.jsx";
 
 const Shield = () => (
-  <svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#2c4166" /><path d="M16 6l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V9z" fill="#c9a227" /><path d="M12.5 16l2.5 2.5 4.5-5" stroke="#1b2a41" strokeWidth="2.2" fill="none" strokeLinecap="round" /></svg>
+  <svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#2f5d94" /><path d="M16 6l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V9z" fill="#fff" /><path d="M12.5 16l2.5 2.5 4.5-5" stroke="#1f3d6b" strokeWidth="2.2" fill="none" strokeLinecap="round" /></svg>
 );
 
 const NAV = [

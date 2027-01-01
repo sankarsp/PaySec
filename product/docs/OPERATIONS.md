@@ -93,6 +93,10 @@ Each earlier scan keeps its own copy, so old reports don't change. The first sca
 
 **New scan:** a wrong repository address is refused before the scan starts, with what to do instead. If a scan does fail, you can change it and try again, and **New scan** in the menu always opens a fresh form.
 
+**Does it need a Security Test?** The Applications page now has the same questions and score as the demo page, for every application. One added by a scan says "Not answered yet" until someone answers; before, it was wrongly shown as Tier 3. Earlier answers are kept and scored again, so a level may change: review them. Every change is in the audit log. Reports use the current answers.
+
+**Colours:** dark blue and white, the same as paymentconsultant.top, on the screens and in the reports.
+
 **Times:** with the built-in SQLite database, screens showed UTC as if it were local time. They now show your own time, and reports say UTC.
 
 ## Upgrading from 1.5.3 to 1.5.4
