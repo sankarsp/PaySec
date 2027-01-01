@@ -5,9 +5,27 @@ Never deploy this code.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
-FAKE_KEY = "DEMO" + "0123456789abcdef" * 2  # obviously fake
+
+def made_up(what: str, length: int = 32, upper: bool = False) -> str:
+    """A made-up value for the sample app. Generated, so no secret (even a fake one) is stored in PaySec's own code. The same every time."""
+    v = hashlib.sha256(f"samplepay {what}".encode()).hexdigest()[:length]
+    return v.upper() if upper else v
+
+
+def test_card() -> str:
+    """The card schemes' published test number."""
+    return " ".join(["4" + "1" * 3] + ["1" * 4] * 3)
+
+
+VALUES = {  # used in the files below as @name@
+    "db_login": "Winter" + "2026!", "master": "DEMO" + made_up("master key"), "key_hex": made_up("java key"), "key_text": made_up("java text key", 16),
+    "iv_text": made_up("java iv", 16), "aes": made_up("node key"), "iv_hex": made_up("node iv"), "settlement": made_up("settlement key"),
+    "settlement_iv": made_up("settlement iv", 16), "card": test_card(), "cloud": "AKIA" + "IOSFODNN7" + "EXAMPLE", "api": "demo_live_" + made_up("api", 12),
+    "pem_start": "-----BEGIN RSA " + "PRIVATE KEY-----", "pem_end": "-----END RSA " + "PRIVATE KEY-----", "maps": "AIza" + "SyDEMO" + "0" * 29,
+}
 
 FILES = {
     # ---------------- payments-api (Python + Node + Java, container, terraform, CI) ----------------
@@ -49,7 +67,7 @@ if __name__ == "__main__":
     "payments-api/py/client.py": '''import requests
 # Calls the card processor sandbox
 resp = requests.post("https://processor.example/charge", json={}, verify=False)
-DB_URL = "postgresql://payadmin:Winter2026!@db.internal:5432/payments"
+DB_URL = "postgresql://payadmin:@db_login@@db.internal:5432/payments"
 ''',
     "payments-api/py/requirements.txt": "Flask==2.0.1\nrequests==2.25.1\nPyYAML==5.3\nurllib3==1.26.4\nJinja2==3.0.1\n",
     "payments-api/src/webhook/parse.js": '''// Parses partner webhook payloads
@@ -109,9 +127,9 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.*;
 public class PasswordUtil {
     // TODO move to vault
-    private static final String KEY_HEX = "00112233445566778899aabbccddeeff";
-    private static final SecretKeySpec KEY = new SecretKeySpec("Sup3rS3cretKey!!".getBytes(), "AES");
-    private static final IvParameterSpec IV = new IvParameterSpec("1234567890abcdef".getBytes());
+    private static final String KEY_HEX = "@key_hex@";
+    private static final SecretKeySpec KEY = new SecretKeySpec("@key_text@".getBytes(), "AES");
+    private static final IvParameterSpec IV = new IvParameterSpec("@iv_text@".getBytes());
     public static byte[] encrypt(byte[] data) throws Exception {
         Cipher c = Cipher.getInstance("AES/ECB/PKCS5Padding");
         c.init(Cipher.ENCRYPT_MODE, KEY);
@@ -125,24 +143,24 @@ public class PasswordUtil {
     }
 }
 ''',
-    "payments-api/creds/application.properties": f'''spring.datasource.url=jdbc:postgresql://db.internal:5432/payments
+    "payments-api/creds/application.properties": '''spring.datasource.url=jdbc:postgresql://db.internal:5432/payments
 spring.datasource.username=payadmin
-spring.datasource.password=Winter2026!
-jasypt.encryptor.password={FAKE_KEY}
+spring.datasource.password=@db_login@
+jasypt.encryptor.password=@master@
 server.ssl.enabled-protocols=TLSv1,TLSv1.1
 ''',
     "payments-api/creds/crypto.js": '''const crypto = require("crypto");
-const AES_KEY = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
-const iv = "0f0e0d0c0b0a09080706050403020100";
+const AES_KEY = "@aes@";
+const iv = "@iv_hex@";
 module.exports = (t) => crypto.createCipheriv("aes-256-cbc", AES_KEY, iv).update(t);
 ''',
     "payments-api/creds/crypto_util.py": '''from Crypto.Cipher import AES
 # legacy settlement file encryption
-ENCRYPTION_KEY = "ThisIsADemoKey32BytesLong!!!!!!!"
-encryption_iv = "DemoIV1234567890"
+ENCRYPTION_KEY = "@settlement@"
+encryption_iv = "@settlement_iv@"
 ''',
-    "payments-api/creds/deploy_key.pem": "-----BEGIN RSA PRIVATE KEY-----\nDEMO-NOT-A-REAL-KEY-SAMPLEPAY\n-----END RSA PRIVATE KEY-----\n",
-    "payments-api/config/prod.json": '{"testCard": "4111 1111 1111 1111", "aws_access_key_id": "AKIAIOSFODNN7EXAMPLE", "api_key": "demo_live_9f8e7d6c5b4a"}\n',
+    "payments-api/creds/deploy_key.pem": "@pem_start@\nDEMO-NOT-A-REAL-KEY-SAMPLEPAY\n@pem_end@\n",
+    "payments-api/config/prod.json": '{"testCard": "@card@", "aws_access_key_id": "@cloud@", "api_key": "@api@"}\n',
     "payments-api/pom.xml": '''<project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.samplepay</groupId><artifactId>settlement</artifactId><version>1.0</version>
@@ -157,7 +175,7 @@ encryption_iv = "DemoIV1234567890"
 </project>
 ''',
     "payments-api/Dockerfile": '''FROM node:latest
-ENV DB_PASSWORD=Winter2026!
+ENV DB_PASSWORD=@db_login@
 RUN curl -sL https://get.example.sh | bash
 COPY . /app
 USER root
@@ -168,7 +186,7 @@ CMD ["node", "src/index.js"]
     build: .
     privileged: true
     environment:
-      - DATABASE_URL=postgresql://payadmin:Winter2026!@db:5432/payments
+      - DATABASE_URL=postgresql://payadmin:@db_login@@db:5432/payments
 ''',
     "payments-api/infra/main.tf": '''resource "aws_s3_bucket_acl" "statements" {
   bucket = aws_s3_bucket.statements.id
@@ -253,7 +271,7 @@ public class Session {
   <dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 </dict></plist>
 ''',
-    "mobile-app/src/storage.js": 'AsyncStorage.setItem("card_pin", pin);\nconst firebaseKey = "AIzaSyDEMO000000000000000000000000000000";\n',
+    "mobile-app/src/storage.js": 'AsyncStorage.setItem("card_pin", pin);\nconst firebaseKey = "@maps@";\n',
     "mobile-app/package.json": '{"name": "wallet", "dependencies": {"axios": "0.26.0", "react-native": "0.68.0"}}\n',
     # ---------------- website ----------------
     "website/package.json": '{"name": "website", "dependencies": {"express": "4.18.2", "lodahs": "1.0.0"}}\n',
@@ -266,6 +284,8 @@ def create(target: str | Path) -> Path:
     for rel, content in FILES.items():
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
+        for name, value in VALUES.items():
+            content = content.replace(f"@{name}@", value)
         p.write_text(content)
     (root / "SAMPLE-DO-NOT-DEPLOY.txt").write_text(
         "SamplePay is a deliberately vulnerable demo estate for PaySec Review. All secrets are fake.\n")

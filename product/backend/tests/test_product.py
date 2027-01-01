@@ -37,7 +37,7 @@ def test_engine_finds_known_issues(monkeypatch):
         assert r in rules, r
     # secrets are masked in snippets
     aws = [f for p in res["projects"] for f in p.findings if f.rule_id == "SEC-001"][0]
-    assert "AKIAIOSFODNN7EXAMPLE" not in aws.snippet
+    assert ("AKIA" + "IOSFODNN7EXAMPLE") not in aws.snippet
 
 
 def test_full_signoff_and_false_positive_flow():

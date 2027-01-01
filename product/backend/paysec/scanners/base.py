@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import io
 import os
 import re
+import tokenize
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Iterable
@@ -123,10 +125,47 @@ def mask(s: str, keep: int = 4) -> str:
     return re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9+/=_\-]{16,}(?![A-Za-z0-9])", _m, s)
 
 
+TEXT_MATTERS = {"SAST-ANY-001"}  # a card number is a problem wherever it is written
 # Words on a screen in many languages ("password: Passwort"), not settings.
 TRANSLATIONS = re.compile(r"(^|/)(locales?|i18n|l10n|lang|langs|languages|translations?)/", re.I)
 # Libraries copied in as one finished file. Their weaknesses belong to the package check.
 COPIED_IN = re.compile(r"\.min\.js$|(^|/)js/(libs?|vendor)/", re.I)
+
+
+def python_text(source: str) -> dict[int, list[tuple[int, int, str]]]:
+    """Where the quoted text and comments are in a Python file: {line: [(start, end, "text" or "comment")]}. Empty if it can't be read."""
+    where: dict[int, list] = {}
+    kinds = {tokenize.STRING: "text", tokenize.COMMENT: "comment", getattr(tokenize, "FSTRING_MIDDLE", -1): "text"}
+    try:
+        for t in tokenize.generate_tokens(io.StringIO(source).readline):
+            kind = kinds.get(t.type)
+            if not kind:
+                continue
+            for n in range(t.start[0], t.end[0] + 1):
+                a = t.start[1] if n == t.start[0] else 0
+                b = t.end[1] if n == t.end[0] else 10 ** 6
+                where.setdefault(n, []).append((a, b, kind))
+    except (tokenize.TokenError, SyntaxError, IndentationError, ValueError):
+        return {}
+    return where
+
+
+def _only_text(match: re.Match, spans: list) -> bool:
+    """The whole match sits inside one piece of quoted text or one comment, so it is an example or a note, not running code."""
+    return any(a <= match.start() and match.end() <= b for a, b, _ in spans)
+
+
+def _harmless_firewall_rule(lines: list[str], i: int) -> bool:
+    """Open to the internet, but outgoing only, or an ordinary public web port. i is the line number, from 1."""
+    start = next((n for n in range(i - 1, max(-1, i - 16), -1) if re.search(r"\b(ingress|egress)\b\s*(=\s*)?[{\[]|^\s*resource\b", lines[n])), None)
+    if start is None:
+        return False
+    end = next((n for n in range(i, min(len(lines), i + 12)) if re.match(r"\s*\}", lines[n])), i)
+    block = "\n".join(lines[start:end + 1])
+    if re.search(r"\begress\b", lines[start]) or re.search(r"type\s*=\s*\"egress\"", block):
+        return True
+    ports = re.findall(r"(?:from|to)_port\s*=\s*(\d+)", block)
+    return bool(ports) and set(ports) <= {"80", "443"}
 
 
 def run_rules(rules: list[Rule], root: Path, project: str, files: list[Path], secret_area=False) -> list[Finding]:
@@ -141,11 +180,13 @@ def run_rules(rules: list[Rule], root: Path, project: str, files: list[Path], se
         if text is None:
             continue
         lines = text.splitlines()
+        quoted = python_text(text) if p.suffix == ".py" else {}
         for r in applicable:
             for i, line in enumerate(lines, 1):
                 if len(line) > 2000:
                     continue
-                if r._re.search(line) and not (r._ex and r._ex.search(line)):
+                m = r._re.search(line)
+                if m and not (r.area == "SAST" and r.id not in TEXT_MATTERS and _only_text(m, quoted.get(i, []))) and not (r._ex and r._ex.search(line)) and not (r.id == "IAC-003" and _harmless_firewall_rule(lines, i)):
                     snippet = line.strip()[:240]
                     if secret_area or r.area == "Passwords":
                         snippet = mask(snippet)

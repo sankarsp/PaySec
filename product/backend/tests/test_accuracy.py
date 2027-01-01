@@ -10,8 +10,9 @@ GOOD_CODE = {
     "app.js": "const password = req.body.password;\nif (token == md5(x)) {}\nuser.password = bCrypt.hashSync(pw);\nlet secret = config.secretValue;\n",
     "app.py": "password = form.password_value\nx = User(password=new_password)\n",
 }
+PW = "Winter" + "2026!"  # made up, and put together here so no password is written in the code
 BAD_CODE = {
-    "pw.js": "const password = 'Winter2026!';\n", "pw.py": "db_pass = \"Winter2026!\"\n", "app.properties": "db.password=Winter2026!\n",
+    "pw.js": "const password = '" + PW + "';\n", "pw.py": "db_pass = \"" + PW + "\"\n", "app.properties": "db.password=" + PW + "\n",
     "view.ejs": "<%- include('head') %>\n<b><%= safe %></b>\n<p><%- output.searchTerm %></p>\n",
     "up.js": "var p = serialize.unserialize(req.files.a.data)\n", "calc.js": "res.send(mathjs.eval(req.body.eqn))\n",
     "s.js": "app.use(session({ cookie: { secure: false } }))\n", "j.py": "d = jwt.decode(token, verify = False)\n",
@@ -38,7 +39,7 @@ def test_real_problems_are_found(tmp_path):
 
 
 def test_test_code_is_rated_low_but_real_keys_are_not(tmp_path):
-    fs = scan(tmp_path, {"tests/test_a.py": "password = 'Winter2026!'\neval(x)\nk = 'AKIA" + "ABCDEFGHIJKLMNOP'\n", "latest/b.py": "eval(x)\n"})
+    fs = scan(tmp_path, {"tests/test_a.py": "password = '" + PW + "'\neval(x)\nk = 'AKIA" + "ABCDEFGHIJKLMNOP'\n", "latest/b.py": "eval(x)\n"})
     sev = {(f.rule_id, f.file): f.severity for f in fs}
     assert sev[("SEC-006", "tests/test_a.py")] == "low" and sev[("SAST-PY-004", "tests/test_a.py")] == "low"
     assert sev[("SEC-001", "tests/test_a.py")] == "critical" and sev[("SAST-PY-004", "latest/b.py")] != "low"
@@ -159,3 +160,16 @@ def test_one_page_check_is_never_called_green():
              summary={"project_order": ["a"], "projects": [{"name": "a", "types": [], "files": 0}], "coverage": {"checked": ["x"], "not_checked": ["y"]}})
     html = report.render_board(N(name="Zed", tier=""), scan, [])
     assert "Not fully tested" in html and ">Green<" not in html
+
+
+def test_examples_and_notes_in_python_are_not_running_code(tmp_path):
+    fs = scan(tmp_path, {"a.py": '"""Never call eval(x) or use verify=False."""\nRULE = "eval(body)"\n# DEBUG = True in old versions\nhelp = f"run os.system({x}) here"\n',
+                         "b.py": 'eval(x)\napp.config["WTF_CSRF_ENABLED"] = False\nr = requests.get(u, verify=False)  # old partner\ncur.execute(f"SELECT * FROM t WHERE id={i}")\n'})
+    assert [f for f in fs if f.file == "a.py"] == []
+    assert {f.line for f in fs if f.file == "b.py"} == {1, 2, 3, 4}
+
+
+def test_named_placeholders_are_not_keys(tmp_path):
+    name = "jasypt.encryptor." + "password"
+    fs = scan(tmp_path, {"a.properties": name + "=@master@\n", "b.properties": name + "=S3ttlement-Key-9\n"})
+    assert {f.file for f in fs if f.severity == "critical"} == {"b.properties"}

@@ -37,6 +37,8 @@ QUIET_ENV = {
 }
 
 SEV_SEMGREP = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
+# Outgoing traffic left open is worth tightening, but nobody can get in through it, so it is not critical.
+OUR_RATING = {"AWS-0104": "medium"}
 SEV_TRIVY = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "UNKNOWN": "low"}
 CRIT_SECRETS = ("aws", "private-key", "stripe", "gcp-service-account", "azure", "square", "paypal", "adyen", "braintree", "github-pat", "gitlab-pat")
 
@@ -206,7 +208,7 @@ def parse_trivy(data: dict, root: Path, project: str) -> list[Finding]:
             area = "Container" if typ in ("dockerfile", "docker-compose", "compose") else "Cloud"
             mid = m.get("ID") or m.get("AVDID", "")
             out.append(Finding(
-                f"IAC-{mid}", area, SEV_TRIVY.get(m.get("Severity", "UNKNOWN"), "low"), m.get("Title") or m.get("Message", mid), target, line,
+                f"IAC-{mid}", area, OUR_RATING.get(mid.replace("AVD-", "")) or SEV_TRIVY.get(m.get("Severity", "UNKNOWN"), "low"), m.get("Title") or m.get("Message", mid), target, line,
                 _line_text(root, target, line) or (m.get("Message") or "")[:240],
                 m.get("Resolution") or "See the referenced guidance.", m.get("Message") or m.get("Description", ""), m.get("Description", ""), project,
                 extra={"engine": "trivy", "check": mid, "url": m.get("PrimaryURL", "")}).finalise())

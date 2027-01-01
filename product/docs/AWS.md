@@ -23,7 +23,7 @@ VPC (existing, private subnets only)
 **You need:** Terraform 1.5+, AWS credentials with rights to create these resources, an existing VPC with two private subnets in different AZs and outbound internet through NAT (for the first image build and SSM), and an ACM certificate for the host name you'll use (for example `paysec.bank.internal`).
 
 1. Put the package zip (`paysec-review-product.zip`) next to the `product` folder, or set `package_file`.
-2. `cd deploy/aws/terraform && cp terraform.tfvars.example terraform.tfvars`, then edit the VPC, subnets, allowed networks and certificate.
+2. `cd deploy/aws/terraform && cp terraform.tfvars.example terraform.tfvars`, then edit the VPC, subnets, allowed networks, certificate, access-log bucket, and where the host may connect out (`outbound_https_cidrs`, usually your proxy).
 3. `terraform init && terraform plan`, then `terraform apply`.
 4. Point your internal DNS name at the `url` output (ALB DNS name).
 5. Get the first admin password from the Secrets Manager secret in `settings_secret_arn` (key `PAYSEC_ADMIN_PASSWORD`). Sign in, then add people or set up SSO.
@@ -43,7 +43,7 @@ VPC (existing, private subnets only)
 
 `deploy/aws/eks/paysec.yaml` has the app, the sealed scanner pod with a deny-all NetworkPolicy, an EFS-backed shared volume, a Service and an internal ALB Ingress.
 
-1. Push the image to ECR: `docker build -t <account>.dkr.ecr.<region>.amazonaws.com/paysec-review:1.4.0 . && docker push …`
+1. Push the image to ECR: `docker build -t <account>.dkr.ecr.<region>.amazonaws.com/paysec-review:1.4.1 . && docker push …`
 2. Install the **EFS CSI driver** (StorageClass `efs-sc`) and the **AWS Load Balancer Controller**. Make sure network policies are enforced (VPC CNI network policy agent, or Calico). Without it, the scanner pod isn't sealed.
 3. Create an RDS PostgreSQL 16 database (as in option A) and a `.env` containing at least `DATABASE_URL=postgresql+psycopg://paysec:<pw>@<rds-endpoint>:5432/paysec?sslmode=require` and `PAYSEC_ADMIN_PASSWORD`.
 4. `kubectl create namespace paysec && kubectl -n paysec create secret generic paysec-env --from-env-file=.env` (or sync from Secrets Manager with the Secrets Store CSI driver).

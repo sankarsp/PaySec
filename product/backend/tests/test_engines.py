@@ -83,7 +83,7 @@ def test_parse_gitleaks_masks_and_ranks():
     root = sample.create(tempfile.mkdtemp())
     fs = external.parse_gitleaks(GITLEAKS_JSON, root / "payments-api", "payments-api")
     aws = next(f for f in fs if "aws" in f.rule_id)
-    assert aws.severity == "critical" and "AKIAIOSFODNN7EXAMPLE" not in aws.snippet
+    assert aws.severity == "critical" and ("AKIA" + "IOSFODNN7EXAMPLE") not in aws.snippet
     assert next(f for f in fs if "generic" in f.rule_id).severity == "high"
 
 

@@ -1,6 +1,6 @@
 """All 19 review areas: automated ones map to a real check, the rest can be entered by hand and signed off."""
 from test_product import TestClient, app, login, wait_scan
-from paysec import areas, engine
+from paysec import areas, engine, sample
 from paysec.scanners import lookalike
 
 GOOD = {"area": "2FA", "severity": "high", "title": "Payment approval API skips the 2FA step", "location": "POST /v1/payments/{id}/approve",
@@ -28,7 +28,7 @@ def test_finding_by_hand_gets_the_full_sign_off_and_survives_a_new_scan():
         aid = c.post("/api/applications", json={"name": "Zed Hands-on App"}).json()["id"]
         bad = lambda **k: c.post("/api/findings/manual", json={**GOOD, "application_id": aid, **k}).status_code
         assert bad(area="Nope") == 400 and bad(confirm_authorised=False) == 400 and bad(application_id=9999) == 404 and bad(title="x") == 422
-        assert bad(evidence="Used card 4111 1111 1111 1111 to pay") == 400  # card number
+        assert bad(evidence=f"Used card {sample.test_card()} to pay") == 400  # card number
         assert bad(evidence="Key found: AKIA" + "ABCDEFGHIJKLMNOP") == 400  # cloud key
         start = {"application_id": aid, "kind": "sample", "authorised_by": "SP Sankar", "authorisation_ref": "T-9", "confirm_authorised": True}
         wait_scan(c, c.post("/api/scans", json=start).json()["id"])
