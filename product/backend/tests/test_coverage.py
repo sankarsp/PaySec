@@ -92,3 +92,17 @@ def test_words_and_samples_are_not_passwords(tmp_path):
     sev = {f.file: f.severity for f in fs}
     assert "config/locales/de.yml" not in sev and "a.js" not in sev
     assert sev[".env.example"] == "low" and sev[".github/workflows/t.yml"] == "low" and sev["settings.yml"] == "high"
+
+
+def test_outgoing_and_web_ports_are_not_open_admin_ports(tmp_path):
+    def rule(kind, port):
+        return f'resource "aws_security_group" "a" {{\n  {kind} {{\n    from_port = {port}\n    to_port = {port}\n    cidr_blocks = ["0.0.0.0/0"]\n  }}\n}}\n'
+    fs = scan(tmp_path, {"out.tf": rule("egress", 443), "web.tf": rule("ingress", 443), "ssh.tf": rule("ingress", 22),
+                         "sep.tf": 'resource "aws_security_group_rule" "x" {\n  type = "egress"\n  from_port = 22\n  cidr_blocks = ["0.0.0.0/0"]\n}\n'}, ["infra"])
+    assert {f.file for f in fs if f.rule_id == "IAC-003"} == {"ssh.tf"}
+
+
+def test_open_outgoing_traffic_is_medium(tmp_path):
+    from paysec.scanners import external
+    data = {"Results": [{"Target": "m.tf", "Type": "terraform", "Misconfigurations": [{"ID": i, "Severity": "CRITICAL", "Status": "FAIL", "Title": "t", "CauseMetadata": {"StartLine": 1}} for i in ("AWS-0104", "AWS-0107")]}]}
+    assert [f.severity for f in external.parse_trivy(data, tmp_path, "p")] == ["medium", "critical"]

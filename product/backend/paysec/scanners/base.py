@@ -129,6 +129,19 @@ TRANSLATIONS = re.compile(r"(^|/)(locales?|i18n|l10n|lang|langs|languages|transl
 COPIED_IN = re.compile(r"\.min\.js$|(^|/)js/(libs?|vendor)/", re.I)
 
 
+def _harmless_firewall_rule(lines: list[str], i: int) -> bool:
+    """Open to the internet, but outgoing only, or an ordinary public web port. i is the line number, from 1."""
+    start = next((n for n in range(i - 1, max(-1, i - 16), -1) if re.search(r"\b(ingress|egress)\b\s*(=\s*)?[{\[]|^\s*resource\b", lines[n])), None)
+    if start is None:
+        return False
+    end = next((n for n in range(i, min(len(lines), i + 12)) if re.match(r"\s*\}", lines[n])), i)
+    block = "\n".join(lines[start:end + 1])
+    if re.search(r"\begress\b", lines[start]) or re.search(r"type\s*=\s*\"egress\"", block):
+        return True
+    ports = re.findall(r"(?:from|to)_port\s*=\s*(\d+)", block)
+    return bool(ports) and set(ports) <= {"80", "443"}
+
+
 def run_rules(rules: list[Rule], root: Path, project: str, files: list[Path], secret_area=False) -> list[Finding]:
     out: list[Finding] = []
     for p in files:
@@ -145,7 +158,7 @@ def run_rules(rules: list[Rule], root: Path, project: str, files: list[Path], se
             for i, line in enumerate(lines, 1):
                 if len(line) > 2000:
                     continue
-                if r._re.search(line) and not (r._ex and r._ex.search(line)):
+                if r._re.search(line) and not (r._ex and r._ex.search(line)) and not (r.id == "IAC-003" and _harmless_firewall_rule(lines, i)):
                     snippet = line.strip()[:240]
                     if secret_area or r.area == "Passwords":
                         snippet = mask(snippet)
