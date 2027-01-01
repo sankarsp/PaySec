@@ -87,14 +87,14 @@ def is_text_file(p: Path) -> bool:
     return p.suffix.lower() in TEXT_EXT or p.name in TEXT_NAMES or p.name.startswith(".env")
 
 
-def walk_all(root: Path) -> Iterable[Path]:
+def walk_all(root: Path, limit: int = MAX_FILE_BYTES) -> Iterable[Path]:
     """Every reviewable file, whatever its type. Symlinks and very large files are left out."""
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for f in filenames:
             p = Path(dirpath) / f
             try:
-                if p.is_symlink() or p.stat().st_size > MAX_FILE_BYTES:
+                if p.is_symlink() or p.stat().st_size > limit:
                     continue
             except OSError:
                 continue
@@ -123,11 +123,18 @@ def mask(s: str, keep: int = 4) -> str:
     return re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9+/=_\-]{16,}(?![A-Za-z0-9])", _m, s)
 
 
+# Words on a screen in many languages ("password: Passwort"), not settings.
+TRANSLATIONS = re.compile(r"(^|/)(locales?|i18n|l10n|lang|langs|languages|translations?)/", re.I)
+# Libraries copied in as one finished file. Their weaknesses belong to the package check.
+COPIED_IN = re.compile(r"\.min\.js$|(^|/)js/(libs?|vendor)/", re.I)
+
+
 def run_rules(rules: list[Rule], root: Path, project: str, files: list[Path], secret_area=False) -> list[Finding]:
     out: list[Finding] = []
     for p in files:
         rel = p.relative_to(root).as_posix()
-        applicable = [r for r in rules if r.applies_to(rel)]
+        applicable = [r for r in rules if r.applies_to(rel) and not (r.id == "SEC-006" and TRANSLATIONS.search(rel))
+                      and not (r.area == "SAST" and COPIED_IN.search(rel))]
         if not applicable:
             continue
         text = read_text(p)

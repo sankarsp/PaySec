@@ -19,7 +19,7 @@ When two engines flag the same issue it appears once, marked *confirmed by* the 
 |---|---|
 | Code (SAST) | Injection (SQL, OS command, eval), unsafe deserialisation, XSS sinks, TLS verification turned off, weak crypto, debug mode, card numbers and sensitive data in code or logs. Python, JavaScript/TypeScript, Java/Kotlin. |
 | Passwords & secrets | Cloud keys, private keys, live payment-provider keys, Git tokens, hardcoded passwords, encryption keys and IVs, master keys, database URLs with passwords. Values are masked in every report. |
-| Open source & SBOM | npm, PyPI, Maven, Gradle, Go dependencies against a bundled offline advisory list (Log4Shell, Spring4Shell, Text4Shell…). Optional live OSV.dev lookups. CycloneDX 1.5 SBOM. |
+| Open source & SBOM | npm, PyPI, Maven, Gradle, Go dependencies plus Ruby, PHP and .NET packages, against a bundled offline list of about 36,000 published weaknesses ([GitHub Advisory Database](https://github.com/github/advisory-database), [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/), reshaped for PaySec). Optional live OSV.dev lookups. CycloneDX 1.5 SBOM. |
 | Containers, infra & cloud | Dockerfile, docker-compose, Kubernetes, Terraform: root containers, privileged mode, unpinned images, public S3, unencrypted storage, open firewalls, wildcard IAM, old TLS policies. |
 | GitHub | `pull_request_target` misuse, script injection, secrets printed to logs, unpinned actions, write-all permissions. |
 | Mobile | Android manifest and network config, iOS ATS, insecure storage, WebView bridges. |

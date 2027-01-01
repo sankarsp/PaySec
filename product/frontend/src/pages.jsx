@@ -503,6 +503,7 @@ export function Settings({ me, say }) {
       <p className="small muted">Offline licence. No call-home. When it ends, everything keeps running with a reminder.</p>
       <h3 style={{ marginTop: 16 }}>Platform</h3>
       <table><tbody><tr><td>Version</td><td>{s.version}</td></tr><tr><td>Database</td><td>{s.database}</td></tr>
+        {s.weakness_list && <tr><td>List of weak packages</td><td>{s.weakness_list.count.toLocaleString()} weaknesses, as of {s.weakness_list.as_of}<div className="muted small">Source: {s.weakness_list.source}. Works offline.</div></td></tr>}
         <tr><td>Scan sandbox</td><td>{s.sandbox ? "Sealed (no network)" : "In-process (laptop mode)"}</td></tr>
         <tr><td>Scan roots</td><td className="mono">{s.scan_roots.length ? s.scan_roots.join(", ") : "Any folder"}</td></tr>
         <tr><td>Single sign-on</td><td><Yes v={s.sso.enabled} /> {s.sso.enabled && s.sso.issuer}</td></tr></tbody></table>

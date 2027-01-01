@@ -22,10 +22,10 @@ from sqlalchemy.orm import selectinload
 from . import areas, auth, db as D, integrations, licence, netguard, report, runner, sla, triage, webtests, workflow
 from .auth import current_user, get_db, require
 from .engine import ALL_CHECKS, to_sarif
-from .scanners import external, rules
+from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.3.2"
+VERSION = "1.4.0"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -361,7 +361,7 @@ async def upload_scan(application_id: int = Form(...), authorised_by: str = Form
                 raise HTTPException(413, "Upload too large")
             out.write(chunk)
     try:
-        runner.safe_extract(str(zp), str(up / "src"))
+        runner.safe_extract(str(zp), str(up / runner.folder_name(s.target)))
     except Exception as e:
         s.status, s.error = "failed", str(e)
         db.commit()
@@ -814,7 +814,7 @@ def update_user(uid: int, body: dict, u=Depends(require("admin")), db=Depends(ge
 
 @app.get("/api/settings")
 def settings(u=Depends(current_user)):
-    return {"version": VERSION, "licence": licence.status(), "integrations": integrations.configured(),
+    return {"version": VERSION, "weakness_list": {k: sca.advisories()[k] for k in ("as_of", "count", "source")}, "licence": licence.status(), "integrations": integrations.configured(),
             "sso": {"enabled": auth.oidc_enabled(), "name": auth.OIDC["name"], "issuer": auth.OIDC["issuer"]},
             "sandbox": bool(runner.SANDBOX), "git_token": bool(os.environ.get("PAYSEC_GIT_TOKEN")), "scan_roots": runner.SCAN_ROOTS, "database": D.engine.url.get_backend_name(),
             "engines": external.available(), "roles": workflow.ROLES, "fp_reasons": workflow.FP_REASONS, "checks": ALL_CHECKS, "demo": DEMO,
