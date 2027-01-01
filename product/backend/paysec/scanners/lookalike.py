@@ -21,8 +21,8 @@ POPULAR = {
         redis gunicorn werkzeug markupsafe certifi stripe pyjwt httpx""".split(),
 }
 # Real packages that happen to be one letter away from a popular one
-REAL = {"npm": {"color", "tslint", "mysql", "mysql3", "async", "redux", "requests"},
-        "PyPI": {"psycopg", "boto", "jinja", "mysql", "pymssql"}}
+REAL = {"npm": {"color", "tslint", "mysql", "mysql3", "async", "redux", "requests", "gaxios"},
+        "PyPI": {"psycopg", "boto", "jinja", "mysql", "pymssql", "grequests"}}
 
 
 def _same(eco: str, name: str) -> str:

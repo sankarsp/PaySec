@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -108,11 +109,25 @@ def scan_project(name: str, path: Path, types: list[str], checks: list[str]) -> 
             seen.add(k)
             uniq.append(f)
     uniq = merge_external(uniq, run_engines(path, name, checks, pr.engines))
+    rate_test_code(uniq)
     # Attempts to switch checks off, always on. Added after the merge so they never replace the real finding on that line.
     uniq += hiding.find(path, name)
     order = {s: i for i, s in enumerate(base.SEVERITIES)}
     pr.findings = sorted(uniq, key=lambda f: (order[f.severity], f.area, f.file, f.line))
     return pr
+
+
+TEST_CODE = re.compile(r"(^|/)(tests?|__tests__|specs?|fixtures)/|(^|/)test_[^/]+\.py$|_test\.(py|go)$|\.(test|spec)\.[jt]sx?$", re.I)
+
+
+def rate_test_code(found: list[Finding]):
+    """Code weaknesses and made-up passwords in test files never reach production, so they are kept but rated low.
+    Real key formats (cloud, payment, private keys) keep their rating: a live key is live wherever it is."""
+    for f in found:
+        if (f.area == "SAST" or f.rule_id in ("SEC-006", "SEC-007")) and f.severity != "low" and TEST_CODE.search(f.file):
+            f.extra["test_code_was"] = f.severity
+            f.severity = "low"
+            f.meaning = (f.meaning + " This is in test code, so it is rated low.").strip()
 
 
 def run_engines(path: Path, project: str, checks: list[str], status: dict) -> list[Finding]:

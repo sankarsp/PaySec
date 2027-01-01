@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse
@@ -24,7 +25,7 @@ from .engine import ALL_CHECKS, to_sarif
 from .scanners import external, rules
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -317,6 +318,10 @@ def create_scan(body: ScanIn, u=Depends(require("pentester")), db=Depends(get_db
     elif body.kind == "url":
         if not body.target.startswith(("https://", "http://")):
             raise HTTPException(400, "Enter a full URL starting with https://")
+        host = (urlsplit(body.target).hostname or "").lower()
+        if any(host == h or host.endswith("." + h) for h in ("github.com", "gitlab.com", "bitbucket.org", "dev.azure.com")):
+            raise HTTPException(400, "This is a code site, not your application. To scan the code, choose Git repository and enter the full address, "
+                                     "for example https://github.com/your-name/your-project")
         try:
             netguard.resolve(body.target)
         except netguard.Blocked as e:

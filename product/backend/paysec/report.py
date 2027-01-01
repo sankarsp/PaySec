@@ -48,6 +48,7 @@ REPORT = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta nam
 {% if engines %}<p class="muted">Engines: PaySec rules{% for k, v in engines.items() %} · {{ {'semgrep':'Semgrep (data-flow)','trivy':'Trivy','gitleaks':'Gitleaks'}.get(k,k) }} {{ '✓' if v.startswith('ok') else '— ' ~ v }}{% endfor %}</p>{% endif %}
 
 <h2>1. Summary</h2>
+{% if scan.summary.coverage %}<div class="box"><b>One page was checked. This is not a full test of the site.</b><br>Checked: {{ scan.summary.coverage.checked|join(', ') }}.<br>Not checked: {{ scan.summary.coverage.not_checked|join(', ') }}.</div>{% endif %}
 <div class="stats"><div><b>{{ projects|length }}</b>projects</div><div class="c"><b>{{ c.critical }}</b>critical</div><div class="h"><b>{{ c.high }}</b>high</div><div class="m"><b>{{ c.medium }}</b>medium</div><div class="l"><b>{{ c.low }}</b>low</div></div>
 <p><b>{{ raised }} raised by the scanner, {{ dismissed|length }} dismissed as false positives after manual review, {{ confirmed }} confirmed.</b>
 The counts above are confirmed findings only.{% if suppressed %} {{ suppressed|length }} known false positives were suppressed on this scan because their code has not changed since they were approved (section 6).{% endif %}</p>
@@ -110,6 +111,7 @@ BOARD = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 {% if sample %}<p class="banner">SAMPLE data from SamplePay.</p>{% endif %}
 <p class="big">Overall position: <b style="color:{{ rag_col }}">{{ rag }}</b>. {{ headline }}</p>
 <div class="stats"><div><b>{{ projects|length }}</b>systems reviewed</div><div class="c"><b>{{ c.critical }}</b>critical</div><div class="h"><b>{{ c.high }}</b>high</div><div><b>{{ closed }}</b>closed &amp; signed off</div><div><b>{{ dismissed }}</b>false positives dismissed</div></div>
+{% if scan.summary.coverage %}<div class="box"><b>One page was checked. This is not a full test of the site.</b><br>Checked: {{ scan.summary.coverage.checked|join(', ') }}.<br>Not checked: {{ scan.summary.coverage.not_checked|join(', ') }}.</div>{% endif %}
 <h2>Top risks in plain English</h2>
 <table><thead><tr><th>Risk</th><th>What could happen</th><th>Where</th></tr></thead><tbody>
 {% for f in top %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span> {{ f.title }}</td><td>{{ f.impact or f.meaning }}</td><td>{{ f.project }}</td></tr>{% endfor %}
@@ -117,7 +119,7 @@ BOARD = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 <h2>What we are asking for</h2>
 <div class="box"><ol style="margin:0;padding-left:18px;line-height:1.7">
 <li>Fix all {{ c.critical }} critical findings within {{ sla_fix.critical }} working days; high within {{ sla_fix.high }} working days.{% if overdue %} {{ overdue }} are already past their deadline.{% endif %}</li>
-<li>Rotate every exposed password, key and token listed under “Passwords” immediately.</li>
+{% if has_passwords %}<li>Rotate every exposed password, key and token listed under “Passwords” immediately.</li>{% endif %}
 <li>Re-scan after fixes; the TISO approves, the ITAO signs off, and the CISO audits every critical and high before it closes.</li></ol></div>
 <p class="muted">Areas covered: {{ areas }}. Full detail in the assessment report for scan #{{ scan.id }}.</p>
 <footer>PaySec Review · SP Sankar</footer></main></body></html>"""
@@ -194,6 +196,8 @@ def render_board(app, scan, findings) -> str:
     ctx = _context(app, scan, findings, [], [])
     c = ctx["c"]
     rag, col = (("Red", "#b42318") if c["critical"] else ("Amber", "#c4520f") if c["high"] else ("Green", "#2e7d32"))
+    if rag == "Green" and (scan.summary or {}).get("coverage"):  # one page is not enough to call a site green
+        rag, col = "Not fully tested", "#6b7a90"
     head = (f"{c['critical']} critical and {c['high']} high-risk issues were confirmed across {len(ctx['projects'])} systems. "
             f"{ctx['closed']} have been fixed, re-tested and signed off.")
     top = sorted([f for f in findings if f.status not in ("dismissed",)], key=lambda f: (SEVS.index(f.severity), -len(f.impact or "")))
@@ -203,4 +207,4 @@ def render_board(app, scan, findings) -> str:
             seen.add(f.title)
             uniq.append(f)
     ctx = {**ctx, "dismissed": len(ctx["dismissed"]), "areas": ", ".join(a for a, _ in ctx["areas"])}
-    return env.from_string(BOARD).render(**ctx, rag=rag, rag_col=col, headline=head, top=uniq[:6])
+    return env.from_string(BOARD).render(**ctx, rag=rag, rag_col=col, headline=head, has_passwords=any(f.area == "Passwords" for f in uniq), top=uniq[:6])
