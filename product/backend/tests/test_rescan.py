@@ -229,3 +229,23 @@ def test_every_application_can_say_whether_it_needs_a_security_test(tmp_path):
         assert put(pci=False).status_code == 403
         c.post("/api/auth/demo-switch", json={"username": "ciso"})
         assert any(x["action"] == "triage_answered" and "high (7) -> critical (43)" in x["detail"] for x in c.get("/api/audit").json())
+
+
+def test_dashboard_numbers_and_their_lists_always_agree(tmp_path):
+    with TestClient(app) as c:
+        busy, clean = Work(c, "Zed Rescan J", tmp_path / "j"), Work(c, "Zed Rescan K", tmp_path / "k")
+        give_dev(busy)
+        busy.write(a="eval(x)\n", b="exec(y)\n")
+        one, _ = busy.rows(busy.scan())
+        busy.do(one["id"], *CONFIRM)
+        busy.do(one["id"], *CLOSE)
+        clean.write(a="ok = 1\n")
+        clean.scan()  # the newest scan of all is clean, which used to make every list empty
+        login(c, "sree")
+        for scope in ("", f"&application_id={busy.app}", f"&application_id={clean.app}"):
+            d = c.get("/api/dashboard?x=1" + scope).json()
+            n = lambda q: len(c.get(f"/api/findings?current=true{scope}&{q}").json())
+            assert d["open"] == n("status=open") and d["closed"] == n("status=closed")
+            assert all(d["severity"][s] == n(f"status=open&severity={s}") for s in d["severity"])
+            assert all(sum(a[s] for s in d["severity"]) == n(f"status=open&area={a['area']}") for a in d["areas"])
+        assert c.get(f"/api/dashboard?application_id={busy.app}").json()["open"] == 1
