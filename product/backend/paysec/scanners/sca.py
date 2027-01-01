@@ -138,6 +138,8 @@ def parse_manifests(root: Path, files: list[Path]) -> list[dict]:
                         add(m.group(1), m.group(3), "PyPI", rel, "" if m.group(2) == "==" else m.group(2) + m.group(3))
             elif p.name == "pom.xml":
                 txt = re.sub(r'\sxmlns="[^"]+"', "", p.read_text(), count=1)
+                # A hostile file could define entities that grow until the scanner runs out of memory. A real pom.xml never needs them.
+                txt = re.sub(r"<!DOCTYPE[^\[>]*(\[.*?\]\s*)?>", "", txt, flags=re.S | re.I)
                 tree = ET.fromstring(txt)
                 props = {e.tag: (e.text or "") for e in tree.findall("./properties/*")}
                 for d in tree.iter("dependency"):

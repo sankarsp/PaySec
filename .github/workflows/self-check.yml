@@ -1,0 +1,35 @@
+# PaySec checks its own code: on every change, and every Monday for newly published weaknesses.
+# Any finding fails the check, even a low one.
+name: PaySec self-check
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 11 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  self-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install this version of PaySec
+        run: pip install "./product/backend[engines,test]"
+      - name: Run the automated tests
+        working-directory: product/backend
+        run: python -m pytest -q tests
+      - name: Scan this repository with PaySec
+        env:
+          PAYSEC_OSV_ONLINE: "1"  # also asks OSV.dev for weaknesses published since the bundled list
+        run: |
+          git clean -fdxq
+          paysec pr-check . --fail-on low --sarif "$RUNNER_TEMP/paysec.sarif"
+      - name: Check the packages that build the screens
+        working-directory: product/frontend
+        run: npm audit --package-lock-only

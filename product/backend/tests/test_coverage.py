@@ -106,3 +106,10 @@ def test_open_outgoing_traffic_is_medium(tmp_path):
     from paysec.scanners import external
     data = {"Results": [{"Target": "m.tf", "Type": "terraform", "Misconfigurations": [{"ID": i, "Severity": "CRITICAL", "Status": "FAIL", "Title": "t", "CauseMetadata": {"StartLine": 1}} for i in ("AWS-0104", "AWS-0107")]}]}
     assert [f.severity for f in external.parse_trivy(data, tmp_path, "p")] == ["medium", "critical"]
+
+
+def test_hostile_package_file_is_harmless_and_still_checked(tmp_path):
+    lines = "".join(f'<!ENTITY a{i} "{("&a" + str(i - 1) + ";") * 10}">' for i in range(1, 12))
+    pom = ('<?xml version="1.0"?><!DOCTYPE p [<!ENTITY a0 "x">' + lines + "]><project><dependencies><dependency><groupId>com.thoughtworks.xstream</groupId>"
+           "<artifactId>xstream</artifactId><version>1.4.5</version></dependency></dependencies></project>")
+    assert any(f.extra.get("package") == "com.thoughtworks.xstream:xstream" for f in scan(tmp_path, {"pom.xml": pom}, ["third_party"]))

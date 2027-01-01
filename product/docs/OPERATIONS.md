@@ -67,6 +67,10 @@ On the **Applications** page, a TISO, ITAO or administrator ticks who may see ea
 
 Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, for example `10.20.0.0/16,192.168.5.10`, and restart. List only what your testers are authorised to check.
 
+## Upgrading from 1.4.1 to 1.4.2
+
+No database change. Package files that try to overload the scanner with XML entities are made harmless. In this repository, every change and a weekly run are now scanned with PaySec itself, and any finding, even a low one, fails the check.
+
 ## Upgrading from 1.4.0 to 1.4.1
 
 No database change. The tool that builds the screens (Vite) is updated, because PaySec found a known weakness in the old one when it scanned itself. Outgoing firewall rules and public web ports are no longer reported as open admin ports.

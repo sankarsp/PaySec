@@ -25,7 +25,8 @@ def _canon(payload: dict) -> bytes:
 
 def issue(private_key_pem: bytes, customer: str, edition: str, expires: str, seats: int = 25) -> dict:
     key = serialization.load_pem_private_key(private_key_pem, password=None)
-    assert isinstance(key, Ed25519PrivateKey)
+    if not isinstance(key, Ed25519PrivateKey):
+        raise ValueError("The licence key must be an Ed25519 private key.")
     payload = {"product": "PaySec Review", "customer": customer, "edition": edition, "expires": expires,
                "seats": seats, "issued": date.today().isoformat()}
     return {"licence": payload, "signature": base64.b64encode(key.sign(_canon(payload))).decode()}
