@@ -1,0 +1,458 @@
+# PaySec Review data-flow rules, part 2: PHP, Ruby, Java (Spring), Django and database filters. Written for PaySec; (c) SP Sankar.
+rules:
+  # ------------------------------------------------------------------ PHP
+  - id: paysec.php.sqli
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: Request data flows into a SQL query built as a string.
+    metadata: &sqli
+      paysec_severity: critical
+      paysec_title: SQL injection (request data reaches a query)
+      cwe: CWE-89
+      fix: Use prepared statements with bound values. Never build SQL by joining strings.
+      meaning: Input from the request reaches a database query without being separated from the SQL.
+      impact: An attacker could read, change or delete payment and customer records.
+    pattern-sources: &phpsources
+      - pattern: $_GET
+      - pattern: $_POST
+      - pattern: $_REQUEST
+      - pattern: $_COOKIE
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ->input(...)
+              - pattern: $REQ->query(...)
+              - pattern: $REQ->get(...)
+              - pattern: $REQ->post(...)
+          - metavariable-regex: {metavariable: $REQ, regex: "(?i)^\\$(this->)?(request|req)$"}
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: mysqli_query($C, $Q, ...)
+              - pattern: mysqli_multi_query($C, $Q, ...)
+              - pattern: pg_query($C, $Q)
+              - pattern: mysql_query($Q, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $DB->query($Q, ...)
+                      - pattern: $DB->exec($Q)
+                      - pattern: $DB->prepare($Q, ...)
+                  - metavariable-regex: {metavariable: $DB, regex: "(?i)^(?!.*(req|xpath|dom|http|curl|cache)).*$"}
+              - pattern: DB::select($Q, ...)
+              - pattern: DB::statement($Q, ...)
+              - pattern: DB::raw($Q)
+              - pattern: $M->whereRaw($Q, ...)
+          - focus-metavariable: $Q
+    pattern-sanitizers: &phpsan
+      - pattern: intval(...)
+      - pattern: (int) $X
+      - pattern: (float) $X
+      - pattern: $DB->quote(...)
+
+  - id: paysec.php.command-injection
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: Request data flows into a shell command.
+    metadata: &cmdi
+      paysec_severity: critical
+      paysec_title: OS command injection (request data reaches a shell)
+      cwe: CWE-78
+      fix: Avoid the shell. If a command is needed, use a fixed command, an allow-list of values, and separate arguments.
+      meaning: Input from the request becomes part of a command the server runs.
+      impact: An attacker could run any command on the payment server.
+    pattern-sources: *phpsources
+    pattern-sinks:
+      - pattern: shell_exec(...)
+      - pattern: exec(...)
+      - pattern: system(...)
+      - pattern: passthru(...)
+      - pattern: popen(...)
+      - pattern: proc_open(...)
+    pattern-sanitizers:
+      - pattern: escapeshellarg(...)
+      - pattern: intval(...)
+
+  - id: paysec.php.code-injection
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: Request data is run as code or loaded as a program file.
+    metadata:
+      paysec_severity: critical
+      paysec_title: Code injection (request data is run as code)
+      cwe: CWE-94
+      fix: Never run or include anything named by the request. Map a short id to a fixed list of files.
+      meaning: Text sent by a caller decides which program code runs.
+      impact: Remote code execution on the server.
+    pattern-sources: *phpsources
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: include $X;
+      - pattern: include_once $X;
+      - pattern: require $X;
+      - pattern: require_once $X;
+
+  - id: paysec.php.deserialisation
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: Request data is turned back into objects.
+    metadata: &deser
+      paysec_severity: critical
+      paysec_title: Unsafe deserialisation of request data
+      cwe: CWE-502
+      fix: Accept JSON and validate it against a schema.
+      meaning: Bytes sent by a caller are turned back into live objects.
+      impact: Crafted input can run code on the server.
+    pattern-sources: *phpsources
+    pattern-sinks:
+      - pattern: unserialize(...)
+
+  - id: paysec.php.xss
+    mode: taint
+    languages: [php]
+    severity: WARNING
+    message: Request data is written into the page without escaping.
+    metadata: &xss
+      paysec_severity: high
+      paysec_title: Cross-site scripting (request data is shown without escaping)
+      cwe: CWE-79
+      fix: Escape every value for the place it is shown, for example htmlspecialchars($v, ENT_QUOTES) in PHP. Prefer templates that escape by default.
+      meaning: Text sent by a caller becomes part of the web page.
+      impact: Session theft or fake payment screens in the user's browser.
+    pattern-sources: *phpsources
+    pattern-sinks:
+      - pattern: echo $X;
+      - pattern: print($X)
+      - pattern: printf(...)
+    pattern-sanitizers:
+      - pattern: htmlspecialchars(...)
+      - pattern: htmlentities(...)
+      - pattern: strip_tags(...)
+      - pattern: intval(...)
+      - pattern: (int) $X
+      - pattern: json_encode(...)
+      - pattern: urlencode(...)
+      - pattern: count(...)
+      - pattern: md5(...)
+
+  - id: paysec.php.path-traversal
+    mode: taint
+    languages: [php]
+    severity: WARNING
+    message: Request data is used as a file path.
+    metadata: &path
+      paysec_severity: high
+      paysec_title: Path traversal (caller controls a file path)
+      cwe: CWE-22
+      fix: Map an ID to a file name on the server, or resolve the path and check it stays inside the allowed folder.
+      meaning: A caller can choose which file the server reads or writes.
+      impact: Statements, keys or configuration files could be read or overwritten.
+    pattern-sources: *phpsources
+    pattern-sinks:
+      - pattern: file_get_contents(...)
+      - pattern: fopen(...)
+      - pattern: readfile(...)
+      - pattern: unlink(...)
+      - pattern: simplexml_load_file(...)
+    pattern-sanitizers:
+      - pattern: basename(...)
+
+  - id: paysec.php.open-redirect
+    mode: taint
+    languages: [php]
+    severity: WARNING
+    message: Request data controls a redirect target.
+    metadata: &redirect
+      paysec_severity: medium
+      paysec_title: Open redirect (caller controls where users are sent)
+      cwe: CWE-601
+      fix: Redirect only to relative paths or to an allow-list of your own domains.
+      meaning: A link to your site can forward users anywhere.
+      impact: Convincing phishing links for payment approval or login pages.
+    pattern-sources: *phpsources
+    pattern-sinks:
+      - pattern: header(...)
+      - pattern: redirect(...)
+    pattern-sanitizers:
+      - pattern: $X->getUrl(...)
+      - pattern: route(...)
+      - pattern: intval(...)
+
+  # ------------------------------------------------------------------ Ruby (Rails)
+  - id: paysec.rb.sqli
+    mode: taint
+    languages: [ruby]
+    severity: ERROR
+    message: Request data flows into a SQL query built as a string.
+    metadata: *sqli
+    pattern-sources: &rbsources
+      - pattern: params
+      - pattern: cookies
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $M.where("...#{$Q}...", ...)
+              - pattern: $M.find_by_sql("...#{$Q}...")
+              - pattern: $M.order("...#{$Q}...")
+              - pattern: $M.execute("...#{$Q}...")
+              - pattern: $M.joins("...#{$Q}...")
+          - focus-metavariable: $Q
+    pattern-sanitizers:
+      - pattern: $X.to_i
+      - pattern: $C.quote(...)
+
+  - id: paysec.rb.code-injection
+    mode: taint
+    languages: [ruby]
+    severity: ERROR
+    message: Request data decides which class or code runs.
+    metadata:
+      paysec_severity: critical
+      paysec_title: Code injection (request data is run as code)
+      cwe: CWE-470
+      fix: Look the value up in a fixed list of allowed classes. Never turn request text into a class or code.
+      meaning: Text sent by a caller decides which program code runs.
+      impact: Remote code execution, or access to data the caller should not see.
+    pattern-sources: *rbsources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $X.constantize
+              - pattern: $X.safe_constantize
+          - focus-metavariable: $X
+      - pattern: eval(...)
+      - pattern: instance_eval(...)
+
+  - id: paysec.rb.command-injection
+    mode: taint
+    languages: [ruby]
+    severity: ERROR
+    message: Request data flows into a shell command.
+    metadata: *cmdi
+    pattern-sources: *rbsources
+    pattern-sinks:
+      - pattern: system("...#{...}...")
+      - pattern: exec("...#{...}...")
+      - pattern: IO.popen(...)
+    pattern-sanitizers:
+      - pattern: Shellwords.escape(...)
+
+  - id: paysec.rb.deserialisation
+    mode: taint
+    languages: [ruby]
+    severity: ERROR
+    message: Request data is turned back into objects.
+    metadata: *deser
+    pattern-sources: *rbsources
+    pattern-sinks:
+      - pattern: Marshal.load(...)
+      - pattern: YAML.unsafe_load(...)
+
+  - id: paysec.rb.path-traversal
+    mode: taint
+    languages: [ruby]
+    severity: WARNING
+    message: Request data is used as a file path.
+    metadata: *path
+    pattern-sources: *rbsources
+    pattern-sinks:
+      - pattern: send_file(...)
+      - pattern: File.open(...)
+      - pattern: File.read(...)
+    pattern-sanitizers:
+      - pattern: File.basename(...)
+
+  - id: paysec.rb.open-redirect
+    mode: taint
+    languages: [ruby]
+    severity: WARNING
+    message: Request data controls a redirect target.
+    metadata: *redirect
+    pattern-sources: *rbsources
+    pattern-sinks:
+      - patterns:
+          - pattern: redirect_to $X, ...
+          - focus-metavariable: $X
+    pattern-sanitizers:  # Rails' own page addresses always stay on this site
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex: {metavariable: $F, regex: ".*_(path|url)$"}
+      - pattern: $M.find(...)
+      - pattern: $M.find_by(...)
+
+  # ------------------------------------------------------------------ Java
+  - id: paysec.java.sql-from-argument
+    mode: taint
+    languages: [java]
+    severity: ERROR
+    message: A text value passed into this method is joined into a SQL query.
+    metadata:
+      paysec_severity: high
+      paysec_title: SQL built by joining text (possible SQL injection)
+      cwe: CWE-89
+      fix: Use PreparedStatement with ? placeholders and set each value separately.
+      meaning: A value handed to this method becomes part of the SQL text. If it can come from a user, the query can be changed.
+      impact: An attacker could read, change or delete payment and customer records.
+    pattern-sources:
+      - patterns:
+          - pattern-inside: |
+              $RET $M(..., String $P, ...) { ... }
+          - focus-metavariable: $P
+          - pattern: $P
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $S.executeQuery($Q)
+              - pattern: $S.executeUpdate($Q)
+              - pattern: $S.addBatch($Q)
+              - pattern: $C.prepareStatement($Q, ...)
+              - pattern: $C.createNativeQuery($Q, ...)
+          - focus-metavariable: $Q
+          - pattern-not: $M2()
+
+  - id: paysec.java.ssrf
+    mode: taint
+    languages: [java]
+    severity: WARNING
+    message: Request data controls the address of an outbound HTTP call.
+    metadata: &ssrf
+      paysec_severity: high
+      paysec_title: Server-side request forgery (caller controls an outbound URL)
+      cwe: CWE-918
+      fix: Only call URLs from a fixed allow-list of partner hosts; never take the host from the request.
+      meaning: A caller can make the server send requests to an address of their choosing.
+      impact: Access to internal systems or cloud metadata (credentials) from inside the network.
+    pattern-sources: &springsources
+      - pattern: (HttpServletRequest $R).getParameter(...)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: $RET $M(..., @RequestParam $T $P, ...) { ... }
+              - pattern-inside: $RET $M(..., @PathVariable $T $P, ...) { ... }
+              - pattern-inside: $RET $M(..., @RequestParam(...) $T $P, ...) { ... }
+              - pattern-inside: $RET $M(..., @PathVariable(...) $T $P, ...) { ... }
+          - pattern: $P
+    pattern-sinks:
+      - pattern: new URL(...)
+      - pattern: $T.getForObject(...)
+      - pattern: $T.getForEntity(...)
+
+  - id: paysec.java.path-traversal
+    mode: taint
+    languages: [java]
+    severity: WARNING
+    message: Request data is used as a file path.
+    metadata: *path
+    pattern-sources: *springsources
+    pattern-sinks:
+      - pattern: new File(...)
+      - pattern: new FileInputStream(...)
+      - pattern: Paths.get(...)
+    pattern-sanitizers:
+      - pattern: FilenameUtils.getName(...)
+
+  # ------------------------------------------------------------------ Python (Django, Flask)
+  - id: paysec.py.xss
+    mode: taint
+    languages: [python]
+    severity: WARNING
+    message: Request data is written into the page without escaping.
+    metadata: *xss
+    pattern-sources: &webpy
+      - pattern: request.$X.get(...)
+      - pattern: request.$X[...]
+    pattern-sinks:
+      - pattern: HttpResponse(...)
+      - pattern: mark_safe(...)
+      - pattern: make_response(...)
+      - pattern: Markup(...)
+    pattern-sanitizers:
+      - pattern: escape(...)
+      - pattern: html.escape(...)
+      - pattern: int(...)
+      - pattern: json.dumps(...)
+
+  - id: paysec.py.template-injection
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: Request data becomes part of a template.
+    metadata:
+      paysec_severity: critical
+      paysec_title: Template built from user input
+      cwe: CWE-1336
+      fix: Keep templates fixed and pass values in as variables.
+      meaning: Input becomes part of the template and is run by the server.
+      impact: An attacker could run code on the server.
+    pattern-sources: *webpy
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: render_template_string($T, ...)
+              - pattern: jinja2.Template($T, ...)
+          - focus-metavariable: $T
+
+  - id: paysec.py.open-redirect
+    mode: taint
+    languages: [python]
+    severity: WARNING
+    message: Request data controls a redirect target.
+    metadata: *redirect
+    pattern-sources: *webpy
+    pattern-sinks:
+      - pattern: redirect(...)
+      - pattern: HttpResponseRedirect(...)
+
+  # ------------------------------------------------------------------ JavaScript
+  - id: paysec.js.nosql
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Request data is used as a database filter without checking its type.
+    metadata:
+      paysec_severity: high
+      paysec_title: NoSQL injection (request data used as a filter)
+      cwe: CWE-943
+      fix: Check each value is plain text first, for example String(req.body.user), or use a schema validator.
+      meaning: A caller can send query operators in place of a value.
+      impact: A login or ownership check can be skipped.
+    pattern-sources: &jsreq
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+          - metavariable-regex: {metavariable: $REQ, regex: "^(req|request|_req|ctx|ctx\\.request|context\\.request|event)$"}
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: "$M.find({..., $K: $V, ...}, ...)"
+              - pattern: "$M.findOne({..., $K: $V, ...}, ...)"
+              - pattern: "$M.update({..., $K: $V, ...}, ...)"
+              - pattern: "$M.updateOne({..., $K: $V, ...}, ...)"
+              - pattern: "$M.deleteOne({..., $K: $V, ...}, ...)"
+          - metavariable-regex: {metavariable: $K, regex: "^(?!where$|include$|order$|limit$|attributes$)"}
+          - focus-metavariable: $V
+    pattern-sanitizers:
+      - pattern: String(...)
+      - pattern: $X.toString()
+      - pattern: parseInt(...)
+      - pattern: Number(...)
+      - pattern: "`...`"
+
+  - id: paysec.js.xss
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Request data is written into the page without escaping.
+    metadata: *xss
+    pattern-sources: *jsreq
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.send("..." + $X)
+              - pattern: $RES.send($X + "...")
+              - pattern: $RES.send(`...${$X}...`)
+              - pattern: $RES.write(`...${$X}...`)
+              - pattern: $RES.end(`...${$X}...`)
+          - focus-metavariable: $X

@@ -154,11 +154,14 @@ rules:
     message: Request data flows into a SQL query built as a string.
     metadata: *sqli
     pattern-sources: &jssources
-      - pattern: $REQ.params
-      - pattern: $REQ.query
-      - pattern: $REQ.body
-      - pattern: $REQ.headers
-      - pattern: $REQ.cookies
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.params
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.headers
+              - pattern: $REQ.cookies
+          - metavariable-regex: {metavariable: $REQ, regex: "^(req|request|_req|ctx|ctx\\.request|context\\.request|event)$"}
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -194,9 +197,12 @@ rules:
     message: Request data is evaluated as code.
     metadata: *codei
     pattern-sources: &jsbody
-      - pattern: $REQ.params
-      - pattern: $REQ.query
-      - pattern: $REQ.body
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.params
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+          - metavariable-regex: {metavariable: $REQ, regex: "^(req|request|_req|ctx|ctx\\.request|context\\.request|event)$"}
       - patterns:
           - pattern-inside: function $F(..., $BODY, ...) { ... }
           - metavariable-regex: {metavariable: $BODY, regex: "^(body|payload|raw|input|data)$"}
@@ -235,6 +241,7 @@ rules:
               - pattern: fs.$M($P, ...)
               - pattern: $RES.sendFile($P, ...)
               - pattern: $RES.download($P, ...)
+          - pattern-not: "$RES.$S($P, {..., root: $ROOT, ...}, ...)"
           - focus-metavariable: $P
     pattern-sanitizers:
       - pattern: path.basename(...)

@@ -21,7 +21,8 @@ ALL_CHECKS = list(CHECKS) + ["third_party"]
 
 PROJECT_MARKERS = {
     ".git": "Git repository", "package.json": "Node.js", "requirements.txt": "Python", "pyproject.toml": "Python",
-    "pom.xml": "Java (Maven)", "build.gradle": "Java/Kotlin (Gradle)", "go.mod": "Go", "Dockerfile": "Container",
+    "Pipfile": "Python", "poetry.lock": "Python", "Gemfile": "Ruby", "Gemfile.lock": "Ruby", "composer.json": "PHP", "composer.lock": "PHP", "index.php": "PHP",
+    "yarn.lock": "Node.js", "build.gradle.kts": "Java/Kotlin (Gradle)", "packages.config": ".NET", "pom.xml": "Java (Maven)", "build.gradle": "Java/Kotlin (Gradle)", "go.mod": "Go", "Dockerfile": "Container",
     "main.tf": "Terraform", "AndroidManifest.xml": "Mobile (Android)", "Info.plist": "Mobile (iOS)", "Podfile": "Mobile (iOS)",
 }
 
@@ -52,6 +53,8 @@ def _types_for(d: Path) -> list[str]:
     for marker, label in PROJECT_MARKERS.items():
         if (d / marker).exists() and label not in t:
             t.append(label)
+    if ".NET" not in t and (any(d.glob("*.csproj")) or any(d.glob("*.sln"))):
+        t.append(".NET")
     # mobile markers are usually nested
     for sub in ("app/src/main/AndroidManifest.xml", "android/app/src/main/AndroidManifest.xml"):
         if (d / sub).exists() and "Mobile (Android)" not in t:
@@ -95,8 +98,7 @@ def scan_project(name: str, path: Path, types: list[str], checks: list[str]) -> 
         if key in CHECKS:
             pr.findings += base.run_rules(CHECKS[key][1], path, name, files)
     if "third_party" in checks:
-        manifest_files = [p for p in files if p.name in ("package.json", "package-lock.json", "pom.xml", "build.gradle", "build.gradle.kts", "go.mod")
-                          or p.name.startswith("requirements")]
+        manifest_files = [p for p in base.walk_all(path, sca.MAX_LOCK) if sca.is_manifest(p.name)]
         f, comps = sca.scan(path, name, manifest_files)
         pr.findings += f
         pr.components = comps
@@ -117,17 +119,24 @@ def scan_project(name: str, path: Path, types: list[str], checks: list[str]) -> 
     return pr
 
 
-TEST_CODE = re.compile(r"(^|/)(tests?|__tests__|specs?|fixtures)/|(^|/)test_[^/]+\.py$|_test\.(py|go)$|\.(test|spec)\.[jt]sx?$", re.I)
+TEST_CODE = re.compile(r"(^|/)(tests?|__tests__|specs?|fixtures|storybook)/|(^|/)(test_[^/]+|tests?|conftest)\.py$|_test\.(py|go)$|_spec\.rb$|\.(test|spec|stories)\.[jt]sx?$", re.I)
+SAMPLE_FILE = re.compile(r"\.(example|sample|dist|template)(\.[\w]+)?$|(^|/)(docs?|documentation)/|(^|/)readme[^/]*$", re.I)
+BUILD_FILE = re.compile(r"(^|/)\.(github|forgejo|gitea|circleci)/|(^|/)(\.gitlab-ci\.yml|tox\.ini|azure-pipelines\.yml)$", re.I)
+MADE_UP = {"SEC-006", "SEC-007", "SEC-009", "GL-generic-api-key"}  # found by shape, so often a made-up value
 
 
 def rate_test_code(found: list[Finding]):
-    """Code weaknesses and made-up passwords in test files never reach production, so they are kept but rated low.
-    Real key formats (cloud, payment, private keys) keep their rating: a live key is live wherever it is."""
+    """Findings that can't reach production are kept but rated low: weaknesses in test code, and made-up passwords in tests,
+    sample settings, guides and build files. Real key formats (cloud, payment, private keys) keep their rating: a live key is live wherever it is."""
     for f in found:
-        if (f.area == "SAST" or f.rule_id in ("SEC-006", "SEC-007")) and f.severity != "low" and TEST_CODE.search(f.file):
-            f.extra["test_code_was"] = f.severity
+        made_up = f.rule_id in MADE_UP
+        why = "test code" if (f.area == "SAST" or made_up) and TEST_CODE.search(f.file) else "a sample or guide" if made_up and SAMPLE_FILE.search(f.file) \
+            else "a translation file" if made_up and base.TRANSLATIONS.search(f.file) \
+            else "a build file, often a throwaway test password" if made_up and BUILD_FILE.search(f.file) else ""
+        if why and f.severity != "low":
+            f.extra["rated_was"] = f.severity
             f.severity = "low"
-            f.meaning = (f.meaning + " This is in test code, so it is rated low.").strip()
+            f.meaning = (f.meaning + f" This is in {why}, so it is rated low. Check it is not a real value.").strip()
 
 
 def run_engines(path: Path, project: str, checks: list[str], status: dict) -> list[Finding]:
@@ -152,7 +161,8 @@ def run_engines(path: Path, project: str, checks: list[str], status: dict) -> li
         keep_areas.add("SAST")
     if "passwords" in checks:
         keep_areas.add("Passwords")
-    return [f for f in found if f.area in keep_areas]
+    worst = {v: i for i, v in enumerate(base.SEVERITIES)}
+    return sorted((f for f in found if f.area in keep_areas), key=lambda f: worst[f.severity])  # if two rules hit one line, the more serious one is kept
 
 
 def _key(f: Finding):
@@ -169,10 +179,12 @@ def merge_external(builtin: list[Finding], ext: list[Finding]) -> list[Finding]:
     for f in builtin:
         f.extra.setdefault("engine", "paysec")
         by_key.setdefault(_key(f), f)
+    # a package finding lists several weaknesses; an engine that reports one of them confirms it
+    listed = {("sca", f.extra["package"].lower(), f.extra["version"], i): f for f in builtin for i in f.extra.get("advisories", [])}
     out = list(builtin)
     for e in ext:
         k = _key(e)
-        b = by_key.get(k)
+        b = by_key.get(k) or (listed.get(k) if k[0] == "sca" else None)
         if b is None:
             by_key[k] = e
             out.append(e)

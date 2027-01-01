@@ -36,6 +36,13 @@ def check_path_allowed(path: str):
     return real
 
 
+def folder_name(target: str) -> str:
+    """The folder a repository or upload is unpacked into. It becomes the project's name in the results."""
+    import re
+    name = re.sub(r"(\.(git|zip))+$", "", target.rstrip("/").replace("\\", "/").split("/")[-1], flags=re.I)
+    return re.sub(r"[^\w.-]+", "-", name).strip(".-")[:60] or "src"
+
+
 def safe_extract(zip_path: str, dest: str):
     total = 0
     with zipfile.ZipFile(zip_path) as z:
@@ -128,9 +135,9 @@ def run_scan(scan_id: int):
             return
         path = scan.target
         if scan.kind == "upload":
-            path = os.path.join(D.DATA_DIR, "uploads", str(scan.id), "src")
+            path = os.path.join(D.DATA_DIR, "uploads", str(scan.id), folder_name(scan.target))
         elif scan.kind == "git":
-            path = clone_repo(scan.target, os.path.join(D.DATA_DIR, "uploads", str(scan.id), "src"))
+            path = clone_repo(scan.target, os.path.join(D.DATA_DIR, "uploads", str(scan.id), folder_name(scan.target)))
         elif scan.kind == "sample":
             path = str(sample.create(os.path.join(D.DATA_DIR, "samplepay")))
         supp = _suppressions(db, scan.application_id)

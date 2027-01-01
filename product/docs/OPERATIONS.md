@@ -67,6 +67,18 @@ On the **Applications** page, a TISO, ITAO or administrator ticks who may see ea
 
 Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, for example `10.20.0.0/16,192.168.5.10`, and restart. List only what your testers are authorised to check.
 
+## Upgrading from 1.3.2 to 1.4.0
+
+No database change. **The next scan will show more findings**, mostly weak open-source packages that were there before but not known to PaySec.
+
+- **Weak packages:** the offline list grew from 21 to about 36,000 published weaknesses. Ruby, PHP and .NET packages are now read, and so are `yarn.lock`, `poetry.lock`, `Pipfile.lock`, `Gemfile.lock` and `composer.lock`. You get one finding per package, with the one upgrade that fixes it. Package findings have new identities, so past false-positive decisions on packages need to be made again.
+- **Code:** new data-flow rules for PHP, Ruby on Rails, Java, Django and database filters. These need Semgrep.
+- **Fewer false alarms:** translation files, sample settings, guides, build files and copied-in libraries.
+
+### Updating the list of weak packages
+
+It is correct as of the date on the **Settings** page. To refresh it, follow the steps at the top of `tools/build_advisories.py`. On servers with Trivy, its own list is refreshed automatically as well.
+
 ## Upgrading from 1.3.1 to 1.3.2
 
 Wording only: the Pen tester role is now called Security tester. People, access and history are unchanged, and single sign-on mappings still use `pentester`.

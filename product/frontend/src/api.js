@@ -19,7 +19,7 @@ export async function api(path, opts = {}) {
 
 export const SEVS = ["critical", "high", "medium", "low"];
 export const SEV_COL = { critical: "#b42318", high: "#c4520f", medium: "#d9a400", low: "#3b6ea5" };
-export const ROLE_LABEL = { pentester: "Pen tester", dev: "Dev", tiso: "TISO", itao: "ITAO", ciso: "CISO", iso: "ISO", admin: "Admin", viewer: "Viewer" };
+export const ROLE_LABEL = { pentester: "Security tester", dev: "Dev", tiso: "TISO", itao: "ITAO", ciso: "CISO", iso: "ISO", admin: "Admin", viewer: "Viewer" };
 export const CHECK_LABEL = {
   code: "Code (SAST)", passwords: "Passwords & secrets", third_party: "Open source & SBOM",
   infra: "Containers, infra & cloud", github: "GitHub workflows", mobile: "Mobile apps",

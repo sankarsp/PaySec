@@ -99,7 +99,7 @@ def semgrep(root: Path, project: str) -> tuple[list[Finding], str]:
     out = []
     for res in data.get("results", []):
         md = res.get("extra", {}).get("metadata", {}) or {}
-        m = re.search(r"paysec\.((?:py|js|java|go|any)\..+)$", res["check_id"])
+        m = re.search(r"paysec\.((?:py|js|java|go|php|rb|any)\..+)$", res["check_id"])
         rid = m.group(1) if m else res["check_id"].split(".")[-1]
         rel, line = res["path"].lstrip("./"), res["start"]["line"]
         sev = md.get("paysec_severity") or SEV_SEMGREP.get(res.get("extra", {}).get("severity", ""), "medium")
