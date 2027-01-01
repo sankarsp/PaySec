@@ -32,7 +32,7 @@ from .scanners.base import hide
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -707,20 +707,29 @@ class ManualIn(BaseModel):
 
 
 def web_tests(db, application_id: int) -> list[dict]:
+    """Each attack type, with what the newest scans say and, if there is one, the result a person recorded. The two are kept apart."""
     rows = {r.topic: r for r in db.query(D.WebTest).filter_by(application_id=application_id)}
-    # What the scans already found for each test, still open. A help for the tester, never a result.
-    last, by_rule = latest_scan(db, application_id), defaultdict(list)
+    last, by_rule, closed, code, site = latest_scan(db, application_id), defaultdict(list), Counter(), None, False
     if last:
-        for f in db.query(D.Finding).filter(D.Finding.scan_id.in_(with_manual(db, last)), D.Finding.status.notin_(("closed", "dismissed"))).order_by(D.Finding.id):
-            by_rule[f.rule_id].append(f)
-    code_scanned = bool(last) and last.kind not in SIDE
+        ids = with_manual(db, last)
+        for f in db.query(D.Finding).filter(D.Finding.scan_id.in_(ids)).order_by(D.Finding.id):
+            if f.status in ("closed", "dismissed"):
+                closed[f.rule_id] += 1
+            else:
+                by_rule[f.rule_id].append(f)
+        site = bool(db.query(D.Scan).filter(D.Scan.id.in_(ids), D.Scan.kind == "url").first())
+        if last.kind not in SIDE and "code" in (last.checks or []):
+            ps = last.summary.get("projects", [])
+            code = {"langs": sorted({x for p in ps for x in p["langs"]}) if all("langs" in p for p in ps) else None,
+                    "semgrep": str(last.summary.get("engines", {}).get("semgrep", "")).startswith("ok")}
     out = []
     for t in webtests.as_dicts():
-        r = rows.get(t["key"])
+        r, ids = rows.get(t["key"]), webtests.KEYS[t["key"]][4]
+        found = [f for rule in ids for f in by_rule.get(rule, [])]
+        scan = webtests.auto(t["key"], len(found), sum(closed[x] for x in ids), code, site)
         st = r.status if r else "todo"
-        found = [f for rule in webtests.KEYS[t["key"]][4] for f in by_rule.get(rule, [])]
         out.append({**t, "found": len(found), "found_first": [{"id": f.id, "scan_id": f.scan_id, "title": f.title, "file": f.file, "line": f.line} for f in found[:5]],
-                    "scan_done": code_scanned and t["scanned"], "status": st, "status_label": webtests.STATUSES[st], "note": r.note if r else "", "tester": r.tester if r else "",
+                    "scan": scan, "status": st, "status_label": webtests.STATUSES.get(st, scan["label"]), "note": r.note if r else "", "tester": r.tester if r else "",
                     "authorised_by": r.authorised_by if r else "", "authorisation_ref": r.authorisation_ref if r else "", "at": r.at if r else None})
     return out
 

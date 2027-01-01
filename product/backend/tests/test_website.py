@@ -66,8 +66,10 @@ def test_the_checklist_shows_what_the_scans_found():
         login(c, "sree")
         aid = c.post("/api/applications", json={"name": "Zed Checklist App"}).json()["id"]
         rows = lambda: {t["key"]: t for t in c.get(f"/api/applications/{aid}/web-tests").json()}
-        assert not any(t["found"] or t["scan_done"] for t in rows().values())
+        assert {t["scan"]["state"] for t in rows().values()} == {"waiting", "person"}  # nothing is claimed before a scan
         wait_scan(c, c.post("/api/scans", json={"application_id": aid, "kind": "sample", "authorised_by": "SP Sankar", "authorisation_ref": "T-1", "confirm_authorised": True}).json()["id"])
         t = rows()
-        assert t["sql-injection"]["found"] >= 2 and t["sql-injection"]["found_first"][0]["title"] and t["sql-injection"]["status"] == "todo"  # shown, never counted as tested
-        assert t["race-conditions"]["found"] == 0 and not t["race-conditions"]["scan_done"] and t["xxe"]["scan_done"]
+        assert t["sql-injection"]["found"] >= 2 and t["sql-injection"]["found_first"][0]["title"] and t["sql-injection"]["status"] == "todo"  # shown as a scan result, never as a person's
+        assert t["sql-injection"]["scan"]["label"] == f"Scan found {t['sql-injection']['found']}"
+        assert t["race-conditions"]["scan"]["state"] == "person" and t["xxe"]["scan"]["state"] == "clear" and "Looked at the" in t["xxe"]["scan"]["why"]
+        assert t["clickjacking"]["scan"]["state"] == "waiting" and "website check" in t["clickjacking"]["scan"]["why"]

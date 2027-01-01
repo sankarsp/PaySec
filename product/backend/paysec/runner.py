@@ -138,7 +138,7 @@ def _ingest(db, scan: D.Scan, projects: list[dict], suppressed: list[dict], seco
     for p in projects:
         for f in p["findings"]:
             counts[f["severity"]] += 1
-    scan.summary = {"counts": counts, "projects": [{"name": p["name"], "types": p["types"], "files": p["files_scanned"]} for p in projects],
+    scan.summary = {"counts": counts, "projects": [{"name": p["name"], "types": p["types"], "files": p["files_scanned"], "langs": p.get("langs", [])} for p in projects],
                     "project_order": order, "seconds": seconds,
                     "engines": engines, "carried": carried,
                     "suppressed": [{"title": f["title"], "project": f["project"], "file": f["file"], "line": f["line"],
@@ -153,7 +153,7 @@ def _ingest(db, scan: D.Scan, projects: list[dict], suppressed: list[dict], seco
 
 
 def _ser_projects(result):
-    return [{"name": p.name, "types": p.types, "files_scanned": p.files_scanned, "components": p.components, "engines": p.engines,
+    return [{"name": p.name, "types": p.types, "files_scanned": p.files_scanned, "langs": p.langs, "components": p.components, "engines": p.engines,
              "findings": [f.to_dict() for f in p.findings]} for p in result["projects"]], [f.to_dict() for f in result["suppressed"]]
 
 

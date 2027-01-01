@@ -57,8 +57,21 @@ def test_results_are_recorded_and_reach_the_report():
         assert got["sql-injection"] == "pass" and got["graphql"] == "na" and got["access-control"] == "issue" and list(got.values()).count("todo") == 28
         sid = wait_scan(c, c.post("/api/scans", json={"application_id": aid, "kind": "sample", "authorised_by": "SP Sankar", "authorisation_ref": "T-3", "confirm_authorised": True}).json()["id"])["id"]
         html = c.get(f"/api/scans/{sid}/report").text
-        assert "<b>3 of 31</b>" in html and f"Finding #{f['id']}" in html and "Tried operators in all search fields" in html
+        assert "ruled out <b>3</b>" in html and "Needs a person" in html and "Scan found" in html and f"Finding #{f['id']}" in html and "Tried operators in all search fields" in html
         login(c, "sam")
         assert c.get(url).status_code == 404 and c.put(url + "/csrf", json=ok).status_code == 404  # not his application
         login(c, "tiso")
         assert c.get(url).status_code == 200 and c.put(url + "/csrf", json=ok).status_code == 403  # can read, not record
+
+
+def test_a_scan_result_is_only_claimed_for_what_was_read():
+    auto = lambda key, langs, sg=True, site=False, n=0, closed=0: webtests.auto(key, n, closed, langs and {"langs": langs, "semgrep": sg}, site)
+    assert auto("sql-injection", ["py"])["label"] == "Scanned, nothing found" and auto("sql-injection", ["py"], closed=2)["label"] == "Scanned, nothing open"
+    assert "no check for the Go code" in auto("sql-injection", ["py", "go"])["why"]
+    assert auto("sql-injection", ["go"])["state"] == "person" and "Go" in auto("sql-injection", ["go"])["why"]
+    assert auto("prototype-pollution", ["java"])["state"] == "person"                    # only JavaScript has this check
+    assert auto("ssrf", ["py"], sg=False)["state"] == "waiting" and auto("ssrf", ["py"])["state"] == "clear"   # Semgrep has to have run
+    assert auto("clickjacking", ["py"])["state"] == "waiting" and auto("clickjacking", ["py"], site=True)["state"] == "clear"
+    assert auto("xss", None)["state"] == "waiting" and webtests.auto("xss", 0, 0, {"langs": None, "semgrep": True}, False)["why"].endswith("fill this in.")
+    assert auto("access-control", ["py"], site=True)["state"] == "person" and auto("jwt", ["js"], n=3)["label"] == "Scan found 3"
+    assert webtests.languages(["a.PY", "b.tsx", "pom.xml"]) == ["js", "py"]

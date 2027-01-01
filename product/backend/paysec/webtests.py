@@ -1,13 +1,15 @@
-"""The web and API test checklist: 31 attack types a Security tester works through by hand for each application.
+"""The web and API tests: 31 attack types. A scan fills in the ones it has a check for; a Security tester adds the rest.
 
 The topic names follow the Web Security Academy's public topic list (https://portswigger.net/web-security/all-topics).
 The wording is PaySec's own, and PaySec Review is not connected with PortSwigger. `rules` are the code or live checks
-that also look for the problem. They help, but a topic counts as tested only when a person records the result.
+that look for the problem. A scan result is always shown as a scan result, never as a test done by a person.
 """
 from __future__ import annotations
 
+from pathlib import PurePath
+
 SERVER, BROWSER, ADVANCED = "Server side", "Browser side", "Advanced"
-STATUSES = {"todo": "Not tested", "pass": "Tested · no issue", "issue": "Issue found", "na": "Does not apply"}
+STATUSES = {"pass": "Tested · no issue", "issue": "Issue found", "na": "Does not apply"}
 # key, name, group, what to try, rule ids that also look for it
 TOPICS = [
     ("sql-injection", "SQL injection", SERVER, "Put database code into search, login and payment fields. Can it read or change records?", ["SG-py.sqli", "SG-js.sqli", "SG-java.sqli", "SG-php.sqli", "SG-rb.sqli", "SG-java.sql-from-argument", "SAST-PY-003", "SAST-JS-003", "SAST-JAVA-001"]),
@@ -47,3 +49,62 @@ KEYS = {t[0]: t for t in TOPICS}
 
 def as_dicts() -> list[dict]:
     return [{"key": k, "name": n, "group": g, "try": t, "scanned": bool(r)} for k, n, g, t, r in TOPICS]
+
+
+# Which languages each check can read. "Nothing found" is only said about code a check has really read.
+LANGS = {"py": "Python", "js": "JavaScript", "java": "Java", "kt": "Kotlin", "php": "PHP", "rb": "Ruby", "cs": "C#", "go": "Go"}
+_EXT = {".py": "py", **dict.fromkeys((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"), "js"), ".java": "java", ".kt": "kt", ".php": "php", ".rb": "rb", ".cs": "cs", ".go": "go"}
+_ANY = {"SAST-ANY-002": set(LANGS), "SAST-ANY-010": {"py", "js", "java", "kt", "cs"}, "SAST-ANY-011": {"py", "java", "kt"}, "SAST-ANY-012": {"py", "js"}}
+
+
+def languages(names) -> list[str]:
+    return sorted({_EXT[x] for n in names if (x := PurePath(n).suffix.lower()) in _EXT})
+
+
+def reads(rule: str) -> set[str]:
+    """The languages a code rule reads. Empty for a check of the live website."""
+    if rule in _ANY:
+        return _ANY[rule]
+    kind, _, rest = rule.partition("-")
+    if kind == "SG":
+        return {rest.split(".")[0]}
+    return {"PY": {"py"}, "JS": {"js"}, "JAVA": {"java", "kt"}}[rest.split("-")[0]] if kind == "SAST" else set()
+
+
+def auto(key: str, n_open: int, n_closed: int, code: dict | None, site: bool) -> dict:
+    """What the scans say about one attack type. code is {"langs", "semgrep"} for the newest code scan that ran the code check, or None.
+    found: an open finding. clear: a check ran and nothing is open. waiting: a check exists but has not run. person: PaySec has no check for it."""
+    rules = KEYS[key][4]
+    live = [r for r in rules if not reads(r)]
+    if n_open:
+        return {"state": "found", "label": f"Scan found {n_open}", "why": ""}
+    if not rules:
+        return {"state": "person", "label": "Needs a person", "why": "PaySec has no automatic check for this one."}
+    done, left = set(), set()
+    if code and code["langs"] is not None:
+        for r in rules:
+            if not r.startswith("SG-") or code["semgrep"]:
+                done |= reads(r) & set(code["langs"])
+        left = set(code["langs"]) - done
+    names = lambda ls: ", ".join(LANGS[x] for x in LANGS if x in ls)
+    if done or (live and site):
+        where = " and ".join(([f"the {names(done)} code"] if done else []) + (["the live website"] if live and site else []))
+        gap = f" There is no check for the {names(left)} code." if left and len(live) < len(rules) else ""
+        return {"state": "clear", "label": "Scanned, nothing open" if n_closed else "Scanned, nothing found", "why": f"Looked at {where}.{gap}"}
+    if live and len(live) == len(rules):
+        return {"state": "waiting", "label": "Not scanned yet", "why": "Run a website check: New scan, then Live URL."}
+    if not code:
+        return {"state": "waiting", "label": "Not scanned yet", "why": "Run a code scan with the code check on."}
+    if code["langs"] is None:
+        return {"state": "waiting", "label": "Not scanned yet", "why": "The last scan was made by an older version. Scan again to fill this in."}
+    could = set().union(*map(reads, rules)) & set(code["langs"])
+    if could:
+        return {"state": "waiting", "label": "Not scanned yet", "why": "The Semgrep engine did not run in the last scan."}
+    return {"state": "person", "label": "Needs a person", "why": f"There is no automatic check for {names(code['langs'])} code." if code["langs"] else "The last scan had no code that this check can read."}
+
+
+def tally(rows: list[dict]) -> dict:
+    """How many have a person's result, only a scan result, or nothing yet."""
+    hand = sum(t["status"] != "todo" for t in rows)
+    scan = sum(t["status"] == "todo" and t["scan"]["state"] in ("found", "clear") for t in rows)
+    return {"hand": hand, "scan": scan, "left": len(rows) - hand - scan}

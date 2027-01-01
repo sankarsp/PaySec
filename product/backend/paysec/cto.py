@@ -1,12 +1,12 @@
 """The CTO report: where we stand, what to decide, what to fix first, who has it, and the detail behind it. HTML, saved as PDF from any browser."""
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import date, datetime, timezone
 
 from markupsafe import Markup
 
-from . import areas, sla
+from . import areas, sla, webtests
 from .report import CSS, SEVS, W, _heatcol, env
 from .workflow import CISO_SEVERITIES, OPEN_STATUSES, STATUS_LABEL
 
@@ -78,7 +78,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name=
 <h2 id="s8">8. What was tested, and what was not</h2>
 <p>A scan finds known patterns in code and settings. It cannot show that nobody can skip a login or open another customer's payment. That needs a person.</p>
 <table><thead><tr><th>Area</th><th>How</th><th>Result</th><th>What is looked at</th></tr></thead><tbody>{% for t in tested %}<tr><td><b>{{ t.name }}</b></td><td>{{ t.how }}</td><td>{% if t.none %}<span class="late">{{ t.result }}</span>{% else %}{{ t.result }}{% endif %}</td><td class="muted">{{ t.covers }}</td></tr>{% endfor %}</tbody></table>
-<h3>Hands-on web and API tests</h3><table><thead><tr><th>Application</th><th>Done</th><th>No issue</th><th>Issue found</th><th>Does not apply</th></tr></thead><tbody>{% for a in apps %}<tr><td>{{ a.name }}</td><td><b>{{ a.web.done }} of {{ a.web.total }}</b></td><td>{{ a.web.c.pass }}</td><td>{{ a.web.c.issue }}</td><td>{{ a.web.c.na }}</td></tr>{% endfor %}</tbody></table>
+<h3>Web and API attack types</h3><table><thead><tr><th>Application</th><th>Tested or ruled out by a person</th><th>Looked at by a scan only</th><th>No result yet</th></tr></thead><tbody>{% for a in apps %}<tr><td>{{ a.name }}</td><td><b>{{ a.web.hand }} of {{ a.web.total }}</b></td><td>{{ a.web.scan }}</td><td>{{ a.web.left }}</td></tr>{% endfor %}</tbody></table>
 
 <h2 id="s9">9. How findings are signed off</h2>
 <p>A Security tester reports a finding. The TISO confirms it is real, and the fix deadline starts. Developers fix it. The Security tester re-tests it. The TISO approves and the ITAO signs for the business. Critical and High findings also need a final audit by the CISO. One person cannot act in two roles on the same finding, and every step is recorded with a name and time.</p>
@@ -138,11 +138,11 @@ def render(rows: list[dict], scope: str) -> str:
     apps = []
     for r in rows:
         mine = [f for f in r["findings"] if f.status in OPEN_STATUSES]
-        c, wc = count(mine), Counter(t["status"] for t in r["web"])
+        c = count(mine)
         rag, col = _position(c, not r["checks"])
         apps.append({"name": r["app"].name, "owner": r["app"].business_owner, "c": c, "rag": rag, "col": col, "late": sum(f.id in late_ids for f in mine),
                      "closed": sum(f.status == "closed" for f in r["findings"]), "risk": r["risk"], "scanned": r["scanned"].strftime("%d %b %Y") if r["scanned"] else "",
-                     "web": {"total": len(r["web"]), "done": len(r["web"]) - wc["todo"], "c": {k: wc[k] for k in ("pass", "issue", "na")}}})
+                     "web": {"total": len(r["web"]), **webtests.tally(r["web"])}})
     apps.sort(key=lambda a: [-a["c"][s] for s in SEVS])
     c = count(live)
     groups = _groups(live, names, len(rows) > 1)
@@ -186,7 +186,7 @@ def render(rows: list[dict], scope: str) -> str:
     top_new = [f for f in new if f.severity in CISO_SEVERITIES]
     if top_new:
         asks.append((f"Have {_n(len(top_new), 'critical or high finding')} reviewed.", "No fix deadline runs until a Security tester has reported a finding and the TISO has confirmed it."))
-    hands = [a["name"] for a in apps if a["risk"] and a["risk"]["level"] in CISO_SEVERITIES and a["web"]["done"] < a["web"]["total"]]
+    hands = [a["name"] for a in apps if a["risk"] and a["risk"]["level"] in CISO_SEVERITIES and a["web"]["hand"] < a["web"]["total"]]
     if hands:
         asks.append((f"Approve hands-on testing for {', '.join(hands[:4])}{' and others' if len(hands) > 4 else ''}.", "By the risk questions, a full Security Test with an independent penetration test is needed, and the hands-on tests are not finished."))
     unasked = [a["name"] for a in apps if not a["risk"]]
