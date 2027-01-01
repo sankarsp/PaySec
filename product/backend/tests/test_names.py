@@ -51,3 +51,11 @@ def test_uploaded_zip_and_its_report():
         for page in ("report", "board"):
             t = c.get(f"/api/scans/{s['id']}/{page}").text
             assert "<b>Zed Wallet</b>" in t and "SamplePay" not in t
+
+
+def test_the_change_log_has_this_version():
+    """So a new version never goes out without saying what changed."""
+    from pathlib import Path
+    root = Path(__file__).parents[3]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert f"**Latest version: {api.VERSION}**" in readme and f"### {api.VERSION} · " in readme
