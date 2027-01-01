@@ -4,7 +4,7 @@ import { Dashboard, Applications, NewScan, Findings, Queue, Reports, Settings, A
 import Tour from "./Tour.jsx";
 
 const Shield = () => (
-  <svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#2c4166" /><path d="M16 6l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V9z" fill="#c9a227" /><path d="M12.5 16l2.5 2.5 4.5-5" stroke="#1b2a41" strokeWidth="2.2" fill="none" strokeLinecap="round" /></svg>
+  <svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#2f5d94" /><path d="M16 6l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V9z" fill="#fff" /><path d="M12.5 16l2.5 2.5 4.5-5" stroke="#1f3d6b" strokeWidth="2.2" fill="none" strokeLinecap="round" /></svg>
 );
 
 const NAV = [
@@ -54,6 +54,7 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [touring, setTouring] = useState(false);
 
+  const [visit, setVisit] = useState(0);  // choosing a page in the menu always opens it fresh, even the one you are on
   const go = useCallback((p, prm = "") => { setPage(p); setParam(String(prm)); location.hash = prm ? `${p}/${prm}` : p; window.scrollTo(0, 0); }, []);
   const say = useCallback((t) => { setToast(t); setTimeout(() => setToast(""), 2800); }, []);
 
@@ -84,7 +85,7 @@ export default function App() {
       <aside className="side">
         <div className="logo"><Shield /><div><b>PaySec Review</b><small>by SP Sankar</small></div></div>
         {NAV.map(([k, label]) => (
-          <button key={k} className={"nav" + (page === k ? " on" : "")} onClick={() => go(k)}>
+          <button key={k} className={"nav" + (page === k ? " on" : "")} onClick={() => { go(k); setVisit((v) => v + 1); }}>
             {label}{k === "queue" && queueCount > 0 && <span className="count">{queueCount}</span>}
           </button>
         ))}
@@ -105,7 +106,7 @@ export default function App() {
           <div className="who" data-tour="who"><div className="avatar">{me.name[0]}</div><div><b>{me.name}</b><div className="muted small">{me.roles.map((r) => ROLE_LABEL[r]).join(", ")}</div></div></div>
           <button className="btn ghost sm" onClick={logout}>Sign out</button>
         </div>
-        <div className="page"><P key={page + param + me.id} {...props} /></div>
+        <div className="page"><P key={page + param + me.id + "-" + visit} {...props} /></div>
       </div>
       {toast && !touring && <div className="toast">{toast}</div>}
       {touring && <Tour go={go} switchTo={(u) => switchTo(u, true)} onClose={() => setTouring(false)} />}

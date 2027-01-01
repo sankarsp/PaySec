@@ -43,7 +43,7 @@ VPC (existing, private subnets only)
 
 `deploy/aws/eks/paysec.yaml` has the app, the sealed scanner pod with a deny-all NetworkPolicy, an EFS-backed shared volume, a Service and an internal ALB Ingress.
 
-1. Push the image to ECR: `docker build -t <account>.dkr.ecr.<region>.amazonaws.com/paysec-review:1.5.4 . && docker push …`
+1. Push the image to ECR: `docker build -t <account>.dkr.ecr.<region>.amazonaws.com/paysec-review:1.5.5 . && docker push …`
 2. Install the **EFS CSI driver** (StorageClass `efs-sc`) and the **AWS Load Balancer Controller**. Make sure network policies are enforced (VPC CNI network policy agent, or Calico). Without it, the scanner pod isn't sealed.
 3. Create an RDS PostgreSQL 16 database (as in option A) and a `.env` containing at least `DATABASE_URL=postgresql+psycopg://paysec:<pw>@<rds-endpoint>:5432/paysec?sslmode=require` and `PAYSEC_ADMIN_PASSWORD`.
 4. `kubectl create namespace paysec && kubectl -n paysec create secret generic paysec-env --from-env-file=.env` (or sync from Secrets Manager with the Secrets Store CSI driver).

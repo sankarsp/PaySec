@@ -78,7 +78,7 @@ def test_medium_closes_with_itao_and_risk_acceptance_needs_three_people():
         assert do("itao", med[1], "ra_accept", comment="Accepted for go-live").json()["status"] == "ra_accepted"
         r = do("iso", med[1], "ra_endorse").json()
         assert r["status"] == "risk_accepted" and r["clock"]["state"] == "accepted"
-        d = c.get("/api/dashboard").json()
+        d = c.get(f"/api/dashboard?application_id={c.get(f'/api/scans/{sid}').json()['application_id']}").json()
         assert d["sla"]["risk_accepted"] == 1 and d["sla"]["fixed_on_time"] >= 1
         assert do("tiso", med[1], "ra_end", comment="Patch arrived").json()["status"] == "confirmed"
         html = c.get(f"/api/scans/{sid}/report").text

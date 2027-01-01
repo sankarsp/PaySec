@@ -107,7 +107,7 @@ def test_full_signoff_and_false_positive_flow():
                                           "authorisation_ref": "DEMO-002", "confirm_authorised": True}).json()["id"]
         s2 = wait_scan(c, sid2)
         assert len(s2["summary"]["suppressed"]) == 1
-        assert not any(x["rule_id"] == "SEC-002" for x in c.get(f"/api/findings?scan_id={sid2}").json())
+        assert {x["status"] for x in c.get(f"/api/findings?scan_id={sid2}").json() if x["rule_id"] == "SEC-002"} == {"dismissed"}  # on record, not raised again
 
         # Reports render
         html = c.get(f"/api/scans/{sid}/report").text

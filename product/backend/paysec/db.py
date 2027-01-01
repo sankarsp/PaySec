@@ -5,7 +5,7 @@ import os
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine, inspect, text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, TypeDecorator, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 DATA_DIR = os.environ.get("PAYSEC_DATA", os.path.expanduser("~/.paysec"))
@@ -19,6 +19,15 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 def now():
     return datetime.now(timezone.utc)
+
+
+class UTCDateTime(TypeDecorator):
+    """SQLite drops the time zone, so browsers read UTC as local time. Put it back on the way out."""
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_result_value(self, value, dialect):
+        return value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value
 
 
 class Base(DeclarativeBase):
@@ -35,15 +44,15 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(300), default="")
     sso_subject: Mapped[str] = mapped_column(String(300), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
 
 
 class SessionToken(Base):
     __tablename__ = "sessions"
     token: Mapped[str] = mapped_column(String(100), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
 
 class Application(Base):
@@ -54,7 +63,7 @@ class Application(Base):
     business_owner: Mapped[str] = mapped_column(String(200), default="")
     triage: Mapped[dict] = mapped_column(JSON, default=dict)   # answers to the risk-based triage
     tier: Mapped[str] = mapped_column(String(200), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
     scans = relationship("Scan", back_populates="application", cascade="all, delete-orphan")
 
 
@@ -64,7 +73,7 @@ class AppAccess(Base):
     application_id: Mapped[int] = mapped_column(ForeignKey("applications.id"), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
     given_by: Mapped[str] = mapped_column(String(200), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
 
 
 class Scan(Base):
@@ -83,8 +92,8 @@ class Scan(Base):
     started_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     summary: Mapped[dict] = mapped_column(JSON, default=dict)
     sbom: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     application = relationship("Application", back_populates="scans")
 
 
@@ -112,8 +121,8 @@ class Finding(Base):
     fp_evidence: Mapped[str] = mapped_column(Text, default="")
     ticket_ref: Mapped[str] = mapped_column(String(200), default="")
     extra: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
     events = relationship("Event", back_populates="finding", order_by="Event.at", cascade="all, delete-orphan")
 
 
@@ -129,7 +138,7 @@ class Event(Base):
     from_status: Mapped[str] = mapped_column(String(30))
     to_status: Mapped[str] = mapped_column(String(30))
     comment: Mapped[str] = mapped_column(Text, default="")
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
     finding = relationship("Finding", back_populates="events")
 
 
@@ -143,7 +152,7 @@ class WebTest(Base):
     tester: Mapped[str] = mapped_column(String(200), default="")
     authorised_by: Mapped[str] = mapped_column(String(200), default="")
     authorisation_ref: Mapped[str] = mapped_column(String(200), default="")
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
 
 
 class Suppression(Base):
@@ -156,13 +165,13 @@ class Suppression(Base):
     title: Mapped[str] = mapped_column(String(400), default="")
     reason: Mapped[str] = mapped_column(String(200), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
 
 
 class AuditLog(Base):
     __tablename__ = "audit_log"
     id: Mapped[int] = mapped_column(primary_key=True)
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
     user: Mapped[str] = mapped_column(String(200))
     action: Mapped[str] = mapped_column(String(100))
     detail: Mapped[str] = mapped_column(Text, default="")

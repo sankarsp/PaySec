@@ -26,7 +26,7 @@ Everything runs on your laptop. No internet is needed during the demo.
 
 ## 3. Triage the application (1 min)
 
-- **Applications** → SamplePay is already set up. Point at the **review tier**: *Tier 1, full review*.
+- **Applications** → SamplePay is already set up. Point at **Security Test needed?**: *Critical risk, full Security Test*. Open **Change answers** to show the questions and the live score.
 - Say: "Thirteen questions decide how deep the review goes: internet-facing, moves money, card data, keys outside an HSM…"
 
 ## 4. Run a scan (2 min)

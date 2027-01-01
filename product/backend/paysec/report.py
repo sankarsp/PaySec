@@ -13,25 +13,25 @@ SEVS = ["critical", "high", "medium", "low"]
 W = {"critical": 10, "high": 5, "medium": 2, "low": 1}
 
 CSS = """
-*{box-sizing:border-box}body{font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;color:#1b2a41;margin:0;background:#f6f8fb}
+*{box-sizing:border-box}body{font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;color:#1b2a47;margin:0;background:#fff}
 main{max-width:1060px;margin:0 auto;padding:32px 24px 60px;background:#fff}
-h1{font-size:30px;margin:0 0 4px}h2{font-size:20px;margin:34px 0 10px;padding-bottom:6px;border-bottom:2px solid #c9a227}
+h1{font-size:30px;margin:0 0 4px}h2{font-size:20px;margin:34px 0 10px;padding-bottom:6px;border-bottom:2px solid #2f5d94}
 h3{font-size:16px;margin:22px 0 6px}.muted{color:#6b7a90;font-size:13px}p{line-height:1.55}
 .brand{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e3e8ef;padding-bottom:14px;margin-bottom:18px}
-.brand b{font-size:15px}.tag{font-size:12px;color:#8a6d1f;text-transform:uppercase;letter-spacing:.08em;font-weight:600}
+.brand b{font-size:15px}.tag{font-size:12px;color:#2f5d94;text-transform:uppercase;letter-spacing:.08em;font-weight:600}
 .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:14px 0}
 .stats div{border:1px solid #e3e8ef;border-radius:10px;padding:12px;font-size:12px;color:#6b7a90}
-.stats b{display:block;font-size:26px;color:#1b2a41}
+.stats b{display:block;font-size:26px;color:#1b2a47}
 .stats .c b{color:#b42318}.stats .h b{color:#c4520f}.stats .m b{color:#a17800}.stats .l b{color:#3b6ea5}
 table{width:100%;border-collapse:collapse;font-size:12.5px;margin:6px 0}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #edf0f4;vertical-align:top}
 th{background:#f3f5f9;font-weight:600}.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;word-break:break-all}
 .sev{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;text-transform:uppercase;color:#fff}
 .sev.critical{background:#b42318}.sev.high{background:#c4520f}.sev.medium{background:#a17800}.sev.low{background:#3b6ea5}
 .heat{display:grid;grid-template-columns:120px repeat(4,1fr);gap:4px;font-size:12px}.heat div{padding:8px;border-radius:6px;text-align:center}
-.heat .hd{background:none;font-weight:600;color:#1b2a41}.bar{height:10px;background:#c9a227;border-radius:5px}
+.heat .hd{background:none;font-weight:600;color:#1b2a47}.bar{height:10px;background:#2f5d94;border-radius:5px}
 .box{border:1px solid #e3e8ef;border-radius:10px;padding:14px 16px;margin:10px 0;background:#fbfcfe}
 .banner{background:#fff4d6;border:1px solid #f0d58a;padding:8px 12px;border-radius:8px;font-size:13px}
-.noprint{position:sticky;top:0;background:#1b2a41;padding:10px;text-align:center}.noprint button{background:#c9a227;border:0;padding:8px 16px;border-radius:6px;font-weight:700;cursor:pointer}
+.noprint{position:sticky;top:0;background:#1f3d6b;padding:10px;text-align:center}.noprint button{background:#fff;color:#1f3d6b;border:0;padding:8px 16px;border-radius:6px;font-weight:700;cursor:pointer}
 footer{margin-top:40px;font-size:11px;color:#6b7a90;border-top:1px solid #e3e8ef;padding-top:10px}
 @media print{body{background:#fff}main{padding:0}.noprint{display:none}h2{break-after:avoid}tr{break-inside:avoid}.page{break-before:page}}
 @media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}.heat{grid-template-columns:90px repeat(4,1fr)}table{font-size:11.5px}}
@@ -50,15 +50,15 @@ REPORT = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta nam
 <h2>1. Summary</h2>
 {% if scan.summary.coverage %}<div class="box"><b>One page was checked. This is not a full test of the site.</b><br>Checked: {{ scan.summary.coverage.checked|join(', ') }}.<br>Not checked: {{ scan.summary.coverage.not_checked|join(', ') }}.</div>{% endif %}
 <div class="stats"><div><b>{{ projects|length }}</b>projects</div><div class="c"><b>{{ c.critical }}</b>critical</div><div class="h"><b>{{ c.high }}</b>high</div><div class="m"><b>{{ c.medium }}</b>medium</div><div class="l"><b>{{ c.low }}</b>low</div></div>
-<p><b>{{ raised }} raised by the scanner, {{ dismissed|length }} dismissed as false positives after manual review, {{ confirmed }} confirmed.</b>
-The counts above are confirmed findings only.{% if suppressed %} {{ suppressed|length }} known false positives were suppressed on this scan because their code has not changed since they were approved (section 6).{% endif %}</p>
+<p><b>{{ raised }} raised by the scanner, {{ dismissed|length }} dismissed as false positives after manual review, {{ confirmed }} remaining.</b>
+The counts above leave out the dismissed ones.{% if suppressed %} {{ suppressed|length }} known false positives were suppressed on this scan because their code has not changed since they were approved (section 6).{% endif %}</p>
 <p>Findings by area: {% for a, n in areas %}{{ a }} {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>
 <p>Sign-off progress: <b>{{ closed }}</b> closed, <b>{{ in_progress }}</b> in progress, <b>{{ new }}</b> awaiting first review.{% if overdue %} <b>{{ overdue }}</b> past the deadline.{% endif %}</p>
 <p class="muted">Fix deadlines in working days, from TISO confirmation to a passed re-test: Critical {{ sla_fix.critical }}, High {{ sla_fix.high }}, Medium {{ sla_fix.medium }}, Low {{ sla_fix.low }}. Critical and High findings close only after the CISO's final audit; Medium and Low close with the ITAO.</p>
 
 <h3>Risk heat map (area × severity)</h3>
 <div class="heat"><div class="hd"></div>{% for s in sevs %}<div class="hd">{{ s|capitalize }}</div>{% endfor %}
-{% for a, row in heat %}<div class="hd" style="text-align:left">{{ a }}</div>{% for s in sevs %}{% set n = row[s] %}<div style="background:{{ heatcol(s, n) }};color:{{ '#fff' if n and s in ('critical','high') else '#1b2a41' }}">{{ n or '' }}</div>{% endfor %}{% endfor %}</div>
+{% for a, row in heat %}<div class="hd" style="text-align:left">{{ a }}</div>{% for s in sevs %}{% set n = row[s] %}<div style="background:{{ heatcol(s, n) }};color:{{ '#fff' if n and s in ('critical','high') else '#1b2a47' }}">{{ n or '' }}</div>{% endfor %}{% endfor %}</div>
 
 <h2>2. Projects ranked by risk</h2>
 <p class="muted">Risk score = 10 × critical + 5 × high + 2 × medium + 1 × low.</p>
@@ -91,7 +91,7 @@ The counts above are confirmed findings only.{% if suppressed %} {{ suppressed|l
 
 <h2>7. Sign-off record and segregation of duties</h2>
 <table><thead><tr><th>When (UTC)</th><th>Finding</th><th>Step</th><th>Role</th><th>Person</th><th>Note</th></tr></thead><tbody>
-{% for e in events %}<tr><td>{{ e.at.strftime('%d %b %H:%M') }}</td><td>#{{ e.finding_id }} {{ e.title[:60] }}</td><td>{{ action_label(e.action) }}</td><td>{{ roles.get(e.role, e.role) }}</td><td>{{ e.user_name }}</td><td>{{ e.comment }}</td></tr>{% else %}<tr><td colspan="6">No sign-off steps yet.</td></tr>{% endfor %}
+{% for e in events %}<tr><td>{{ e.at.strftime('%d %b %H:%M UTC') }}</td><td>#{{ e.finding_id }} {{ e.title[:60] }}</td><td>{{ action_label(e.action) }}</td><td>{{ roles.get(e.role, e.role) }}</td><td>{{ e.user_name }}</td><td>{{ e.comment }}</td></tr>{% else %}<tr><td colspan="6">No sign-off steps yet.</td></tr>{% endfor %}
 </tbody></table>
 <p class="muted">The platform blocks one person from signing in two different roles on the same finding. {{ sod_ok }}</p>
 

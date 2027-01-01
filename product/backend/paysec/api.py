@@ -23,13 +23,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import selectinload
 
-from . import areas, auth, db as D, integrations, licence, netguard, network, report, runner, sla, triage, webtests, workflow
+from . import areas, auth, carry, db as D, integrations, licence, netguard, network, report, runner, sla, triage, webtests, workflow
 from .auth import current_user, get_db, require
 from .engine import ALL_CHECKS, to_sarif
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.5.4"
+VERSION = "1.5.5"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -114,15 +114,19 @@ def startup():
                 db.add(D.User(username=u, name=n, roles=r, password_hash=auth.hash_password("demo")))
         db.commit()
     if DEMO and not db.query(D.Application).count():
-        answers = {q["id"]: True for q in triage.QUESTIONS if q["id"] not in ("eol", "admin")}
-        t, _ = triage.tier(answers)
+        answers = {q["id"]: True for q in triage.QUESTIONS if q["id"] not in ("eol", "admin", "nomfa", "lapsed")}
+        answers = triage.clean(answers)
         a = D.Application(name="SamplePay", description="Deliberately vulnerable demo estate: payments API, mobile wallet, website.",
-                          business_owner="Head of Payments (demo)", triage=answers, tier=t)
+                          business_owner="Head of Payments (demo)", triage=answers, tier=triage.label(answers))
         db.add(a)
         db.flush()
         for x in db.query(D.User).filter(D.User.username.in_(["sree", "sam", "dev", "viewer"])):
             db.add(D.AppAccess(application_id=a.id, user_id=x.id, given_by="demo"))
         db.commit()
+    for a in db.query(D.Application):  # the questions changed in 1.5.5; earlier answers are kept and scored again
+        if a.tier != (t := triage.label(a.triage)):
+            a.tier = t
+    db.commit()
     db.close()
     runner.poll_sandbox()
     runner.trivy_db_updater()
@@ -249,7 +253,7 @@ class AppIn(BaseModel):
 
 @app.get("/api/triage/questions")
 def triage_questions(u=Depends(current_user)):
-    return triage.QUESTIONS
+    return {"questions": triage.QUESTIONS, "levels": triage.LEVELS, "max": triage.MAX_SCORE, "must": triage.MUST}
 
 
 SIDE = ("manual", "network", "url")  # shown next to the code scan; they never replace it
@@ -276,7 +280,7 @@ def app_out(db, a: D.Application):
     open_counts = Counter(f.severity for f in db.query(D.Finding).filter(D.Finding.application_id == a.id,
                           D.Finding.status.in_(workflow.OPEN_STATUSES)).all() if f.scan_id in ids)
     return {"id": a.id, "name": a.name, "description": a.description, "business_owner": a.business_owner, "triage": a.triage,
-            "tier": a.tier, "created_at": a.created_at, "last_scan": last.id if last else None,
+            "tier": a.tier, "risk": triage.result(a.triage), "created_at": a.created_at, "last_scan": last.id if last else None,
             "last_scan_at": last.finished_at if last else None, "open": {s: open_counts.get(s, 0) for s in report.SEVS}}
 
 
@@ -288,12 +292,32 @@ def list_apps(u=Depends(current_user), db=Depends(get_db)):
 
 @app.post("/api/applications")
 def create_app(body: AppIn, u=Depends(require("pentester", "tiso", "itao")), db=Depends(get_db)):
-    t, score = triage.tier(body.triage)
-    a = D.Application(name=body.name, description=body.description, business_owner=body.business_owner, triage=body.triage, tier=t)
+    answers = triage.clean(body.triage) if body.triage else {}
+    a = D.Application(name=body.name, description=body.description, business_owner=body.business_owner, triage=answers, tier=triage.label(answers))
     db.add(a)
     db.flush()
     db.add(D.AppAccess(application_id=a.id, user_id=u.id, given_by=u.username))
     D.audit(db, u.username, "application_created", body.name)
+    db.commit()
+    return app_out(db, a)
+
+
+class TriageIn(BaseModel):
+    answers: dict[str, bool]
+
+
+@app.put("/api/applications/{aid}/triage")
+def set_triage(aid: int, body: TriageIn, u=Depends(require("pentester", "tiso", "itao")), db=Depends(get_db)):
+    a = db.get(D.Application, aid) or _404()
+    auth.check_app(db, u, aid)
+    if unknown := set(body.answers) - {q["id"] for q in triage.QUESTIONS}:
+        raise HTTPException(400, f"Unknown question: {sorted(unknown)[0]}")
+    before = triage.result(a.triage)
+    a.triage = triage.clean(body.answers)
+    a.tier, r = triage.label(a.triage), triage.result(a.triage)
+    was = f"{before['level']} ({before['score']})" if before else "not answered"
+    yes = ", ".join(k for k, v in a.triage.items() if v) or "none"
+    D.audit(db, u.username, "triage_answered", f"{a.name}: {was} -> {r['level']} ({r['score']}). Yes to: {yes}")
     db.commit()
     return app_out(db, a)
 
@@ -385,7 +409,7 @@ def _application_for(db, u, kind: str, target: str) -> int:
                 return a.id
     taken = {x.name.lower() for x in mine}
     name = next((n for n in names if n.lower() not in taken), f"{names[-1]} ({len(taken) + 1})")
-    a = D.Application(name=name, description=f"Added by a scan of {target}"[:500], triage={}, tier=triage.tier({})[0])
+    a = D.Application(name=name, description=f"Added by a scan of {target}"[:500], triage={}, tier="")
     db.add(a)
     db.flush()
     db.add(D.AppAccess(application_id=a.id, user_id=u.id, given_by=u.username))
@@ -411,6 +435,7 @@ def _new_scan(db, u, body: ScanIn, target: str):
 
 @app.post("/api/scans")
 def create_scan(body: ScanIn, u=Depends(require("pentester")), db=Depends(get_db)):
+    body.target = (body.target or "").strip()
     if body.kind == "path":
         try:
             target = runner.check_path_allowed(body.target)
@@ -431,8 +456,10 @@ def create_scan(body: ScanIn, u=Depends(require("pentester")), db=Depends(get_db
             raise HTTPException(400, str(e))
         target = body.target
     elif body.kind == "git":
-        if not body.target.startswith("https://"):
-            raise HTTPException(400, "Enter an https:// Git repository URL")
+        try:
+            runner.check_git_url(body.target)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         target = body.target
     elif body.kind == "sample":
         target = "SamplePay (built-in deliberately vulnerable demo estate)"
@@ -568,6 +595,13 @@ def _finding(db, u, fid: int) -> D.Finding:
     return f
 
 
+def _live(db, u, fid: int) -> D.Finding:
+    f = _finding(db, u, fid)
+    if carry.is_copy(f):
+        raise HTTPException(409, f"This is the record kept with scan #{f.scan_id}. The work continues on finding #{f.extra['continued_as']}.")
+    return f
+
+
 # ---------------- findings & workflow ----------------
 def finding_out(f: D.Finding, u: D.User | None = None, full=False):
     d = {"id": f.id, "scan_id": f.scan_id, "application_id": f.application_id, "project": f.project, "rule_id": f.rule_id,
@@ -580,7 +614,7 @@ def finding_out(f: D.Finding, u: D.User | None = None, full=False):
                   "fp_evidence": f.fp_evidence, "fingerprint": f.fingerprint, "extra": f.extra,
                   "events": [{"at": e.at, "user": e.user_name, "role": workflow.ROLES.get(e.role, e.role), "action": e.action,
                               "label": workflow.ACTION_LABEL.get(e.action, e.action), "comment": e.comment} for e in f.events],
-                  "actions": workflow.available_actions(f, u.roles) if u else []})
+                  "actions": workflow.available_actions(f, u.roles) if u and not carry.is_copy(f) else []})
     return d
 
 
@@ -762,7 +796,7 @@ class ActionIn(BaseModel):
 
 @app.post("/api/findings/{fid}/action")
 def do_action(fid: int, body: ActionIn, u=Depends(current_user), db=Depends(get_db)):
-    f = _finding(db, u, fid)
+    f = _live(db, u, fid)
     if body.action == "fp_propose" and body.reason not in workflow.FP_REASONS:
         raise HTTPException(400, "Choose a reason for the false positive.")
     try:
@@ -798,7 +832,7 @@ def do_action(fid: int, body: ActionIn, u=Depends(current_user), db=Depends(get_
 
 @app.post("/api/findings/{fid}/comment")
 def comment(fid: int, body: dict, u=Depends(current_user), db=Depends(get_db)):
-    f = _finding(db, u, fid)
+    f = _live(db, u, fid)
     text = (body.get("comment") or "").strip()
     if not text:
         raise HTTPException(400, "Empty comment")
@@ -811,7 +845,7 @@ def comment(fid: int, body: dict, u=Depends(current_user), db=Depends(get_db)):
 
 @app.post("/api/findings/{fid}/ticket")
 def ticket(fid: int, body: dict, u=Depends(require("pentester", "tiso", "dev")), db=Depends(get_db)):
-    f = _finding(db, u, fid)
+    f = _live(db, u, fid)
     system = body.get("system")
     if not integrations.configured().get(system):
         raise HTTPException(400, f"{system} is not configured on this server")
@@ -832,7 +866,13 @@ def my_queue(u=Depends(current_user), db=Depends(get_db)):
         return []
     seen = auth.visible_apps(db, u)
     rows = [f for f in db.query(D.Finding).options(selectinload(D.Finding.events)).filter(D.Finding.status.in_(wanted))
-            if seen is None or f.application_id in seen]
+            if (seen is None or f.application_id in seen) and not carry.is_copy(f)]
+    # "New" findings count only in an application's current scans. Older scans still list theirs, but a newer scan has looked since.
+    current = {}
+    for aid in {f.application_id for f in rows if f.status == "new"}:
+        s = latest_scan(db, aid)
+        current[aid] = set(with_manual(db, s)) if s else set()
+    rows = [f for f in rows if f.status != "new" or f.scan_id in current[f.application_id]]
     order = {s: i for i, s in enumerate(report.SEVS)}
     # security testers see "new" items as the bulk of their queue; show actionable non-new items first
     rows.sort(key=lambda f: (f.status == "new", (sla.clock(f) or {}).get("state") != "overdue", order[f.severity], f.id))
@@ -863,7 +903,7 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
     fs = db.query(D.Finding).options(selectinload(D.Finding.events)).filter(D.Finding.scan_id.in_(ids)).all() if ids else []
     clocks = [(f, c) for f in fs if (c := sla.clock(f))]
     judged = [c["fix"]["met"] for _, c in clocks if c["fix"] and c["fix"]["met"] is not None]
-    live = [f for f in fs if f.status != "dismissed"]
+    live = [f for f in fs if f.status in workflow.OPEN_STATUSES]  # fixed and dismissed ones are counted on their own
     sev = Counter(f.severity for f in live)
     area = defaultdict(lambda: {s: 0 for s in report.SEVS})
     for f in live:
@@ -884,11 +924,12 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
         "status_labels": workflow.STATUS_LABEL,
         "projects": sorted([{"project": k, **v} for k, v in projects.items()], key=lambda x: -x["risk"])[:10],
         "trend": trend, "raised": len(fs), "dismissed": status.get("dismissed", 0), "closed": status.get("closed", 0),
-        "open": sum(1 for f in fs if f.status in workflow.OPEN_STATUSES),
+        "open": len(live), "not_seen": sum(1 for f in live if (f.extra or {}).get("not_seen")), "at": D.now(),
+        "choices": [{"id": a.id, "name": a.name} for a in db.query(D.Application).order_by(D.Application.name) if seen is None or a.id in seen],
         "sla": {"overdue": sum(c["state"] == "overdue" for _, c in clocks), "due_soon": sum(c["state"] == "due_soon" for _, c in clocks),
                 "overdue_by_severity": {s: sum(f.severity == s and c["state"] == "overdue" for f, c in clocks) for s in report.SEVS},
                 "fixed_on_time": sum(judged), "fixed_total": len(judged), "risk_accepted": status.get("risk_accepted", 0)},
-        "applications": len(apps), "latest_scans": [scan_out(s) for s in latest], "licence": lic,
+        "applications": len(apps), "latest_scans": [{**scan_out(s), "open": app_out(db, s.application)["open"]} for s in latest], "licence": lic,
     }
 
 
