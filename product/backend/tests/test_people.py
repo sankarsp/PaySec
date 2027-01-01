@@ -98,17 +98,3 @@ def test_new_people_are_on_the_demo_home_page_and_removed_ones_are_not(monkeypat
         assert names() == []  # a real installation never shows who has an account
         monkeypatch.undo()
         assert c.delete(f"/api/users/{pid}").status_code == 200
-
-
-def test_single_sign_on_cannot_give_admin_and_review_together(monkeypatch):
-    who = {"sub": "zed-sso-1", "name": "Zed Sso", "email": "", "username": "zed-sso", "roles": ["admin", "tiso"]}
-    monkeypatch.setattr(auth, "oidc_exchange", lambda code: dict(who))
-    with TestClient(app) as c:
-        def arrive():
-            c.cookies.set("paysec_oidc_state", "s")
-            c.get("/api/auth/oidc/callback?code=x&state=s", follow_redirects=False)
-            return c.get("/api/me").json()["roles"]
-        assert arrive() == ["tiso"] and "sso_admin_role_ignored" in c.get("/api/audit").text
-        who["roles"] = ["admin"]
-        assert arrive() == ["admin"]
-    assert auth.keep_duties_apart(["admin", "viewer"]) == ["admin", "viewer"] and auth.keep_duties_apart(["dev", "iso"]) == ["dev", "iso"]

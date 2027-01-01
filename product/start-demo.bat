@@ -41,8 +41,14 @@ if exist demo-licence.json if not exist "%PAYSEC_DATA%\licence.json" copy demo-l
 set PAYSEC_DEMO=1
 set PAYSEC_TRIVY_DB_UPDATE=0
 set "PATH=%~dp0.venv\Scripts;%PATH%"
+rem Optional: single sign-on settings, kept in your user folder so they never reach Git. See docs\SINGLE-SIGN-ON.md
+set HOST_NAME=127.0.0.1
+if exist "%USERPROFILE%\.paysec-signin.env" (
+  set HOST_NAME=localhost
+  for /f "usebackq eol=# tokens=1,* delims==" %%a in ("%USERPROFILE%\.paysec-signin.env") do set "%%a=%%b"
+)
 rem Open the browser once the server has had time to start
-if not defined PAYSEC_NO_BROWSER start "" /min cmd /c "timeout /t 4 /nobreak >nul & start http://127.0.0.1:%PAYSEC_PORT%"
+if not defined PAYSEC_NO_BROWSER start "" /min cmd /c "timeout /t 4 /nobreak >nul & start http://%HOST_NAME%:%PAYSEC_PORT%"
 ".venv\Scripts\paysec.exe" serve --demo --host 127.0.0.1 --port %PAYSEC_PORT%
 exit /b %errorlevel%
 

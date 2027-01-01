@@ -1,4 +1,4 @@
-"""Local accounts and single sign-on (OpenID Connect: Entra ID, Okta, Ping, Keycloak and others)."""
+"""Local accounts, sessions and who may do what. Single sign-on is in sso.py."""
 from __future__ import annotations
 
 import base64
@@ -7,7 +7,6 @@ import hmac
 import os
 import secrets
 from datetime import timedelta
-from urllib.parse import urlencode
 
 from fastapi import Depends, HTTPException, Request
 
@@ -89,51 +88,7 @@ def require(*roles):
     return dep
 
 
-# ---------------- OIDC single sign-on ----------------
-OIDC = {
-    "issuer": os.environ.get("PAYSEC_OIDC_ISSUER", ""),          # e.g. https://login.microsoftonline.com/<tenant>/v2.0
-    "client_id": os.environ.get("PAYSEC_OIDC_CLIENT_ID", ""),
-    "client_secret": os.environ.get("PAYSEC_OIDC_CLIENT_SECRET", ""),
-    "redirect_uri": os.environ.get("PAYSEC_OIDC_REDIRECT_URI", ""),  # https://paysec.bank.internal/api/auth/oidc/callback
-    "name": os.environ.get("PAYSEC_OIDC_NAME", "Single sign-on"),
-}
-# Map IdP group names (or IDs) to PaySec roles: "PaySec-Testers=pentester,PaySec-TISO=tiso"
-GROUP_ROLE_MAP = dict(x.split("=", 1) for x in os.environ.get("PAYSEC_OIDC_GROUP_ROLES", "").split(",") if "=" in x)
-
-
-def oidc_enabled() -> bool:
-    return bool(OIDC["issuer"] and OIDC["client_id"] and OIDC["redirect_uri"])
-
-
-def _discovery():
-    import httpx
-    return httpx.get(OIDC["issuer"].rstrip("/") + "/.well-known/openid-configuration", timeout=10).json()
-
-
-def oidc_login_url(state: str, nonce: str) -> str:
-    d = _discovery()
-    q = {"response_type": "code", "client_id": OIDC["client_id"], "redirect_uri": OIDC["redirect_uri"],
-         "scope": "openid profile email", "state": state, "nonce": nonce}
-    return d["authorization_endpoint"] + "?" + urlencode(q)
-
-
 def keep_duties_apart(roles: list[str]) -> list[str]:
     """Someone in both an Admin and a review group gets the review roles only. Accounts and sign-offs must stay with different people."""
     review = [r for r in roles if r not in ("admin", "viewer")]
     return [r for r in roles if r != "admin"] if "admin" in roles and review else roles
-
-
-def oidc_exchange(code: str) -> dict:
-    import httpx
-    d = _discovery()
-    tok = httpx.post(d["token_endpoint"], data={"grant_type": "authorization_code", "code": code,
-                     "redirect_uri": OIDC["redirect_uri"], "client_id": OIDC["client_id"],
-                     "client_secret": OIDC["client_secret"]}, timeout=15).json()
-    if "access_token" not in tok:
-        raise HTTPException(401, "Sign-in was not completed by the identity provider")
-    # userinfo is fetched over TLS from the IdP with the access token, so claims are trustworthy
-    info = httpx.get(d["userinfo_endpoint"], headers={"Authorization": f"Bearer {tok['access_token']}"}, timeout=10).json()
-    groups = info.get("groups") or info.get("roles") or []
-    roles = sorted({GROUP_ROLE_MAP[g] for g in groups if g in GROUP_ROLE_MAP}) or ["viewer"]
-    return {"sub": info["sub"], "name": info.get("name") or info.get("preferred_username") or info["sub"],
-            "email": info.get("email", ""), "username": info.get("preferred_username") or info.get("email") or info["sub"], "roles": roles}

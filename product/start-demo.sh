@@ -24,6 +24,10 @@ if [[ ! -f .venv/.installed || -n "$(find backend/paysec backend/pyproject.toml 
   touch .venv/.installed
 fi
 [[ -f demo-licence.json && ! -f "$DATA/licence.json" ]] && cp demo-licence.json "$DATA/licence.json"
+# Optional: single sign-on settings, kept in your home folder so they never reach Git. See docs/SINGLE-SIGN-ON.md
+HOST_NAME=127.0.0.1
+SIGNIN="$HOME/.paysec-signin.env"
+if [[ -f "$SIGNIN" ]]; then set -a; . "$SIGNIN"; set +a; HOST_NAME=localhost; echo "Single sign-on settings read from $SIGNIN"; fi
 export PAYSEC_DATA="$DATA" PAYSEC_DEMO=1 PAYSEC_TRIVY_DB_UPDATE=0
-( sleep 3; (command -v open >/dev/null && open http://127.0.0.1:$PORT) || (command -v xdg-open >/dev/null && xdg-open http://127.0.0.1:$PORT) || true ) &
+( sleep 3; (command -v open >/dev/null && open http://$HOST_NAME:$PORT) || (command -v xdg-open >/dev/null && xdg-open http://$HOST_NAME:$PORT) || true ) &
 exec .venv/bin/paysec serve --demo --host 127.0.0.1 --port "$PORT"
