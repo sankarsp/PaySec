@@ -40,7 +40,7 @@ Put the app behind your standard reverse proxy or load balancer (TLS 1.2+), and 
 
 ## Single sign-on
 
-Register an OpenID Connect web app in Entra ID, Okta or similar, with redirect URI `https://<your-host>/api/auth/oidc/callback`. Include the `groups` claim. Set the `PAYSEC_OIDC_*` values in `.env`, map groups to roles in `PAYSEC_OIDC_GROUP_ROLES`, and restart.
+Microsoft Entra ID, Okta, other OpenID Connect services and Google are supported. Follow [SINGLE-SIGN-ON.md](SINGLE-SIGN-ON.md).
 
 ## Uninstall
 

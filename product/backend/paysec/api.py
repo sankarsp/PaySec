@@ -23,16 +23,17 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Respon
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import selectinload
 
-from . import areas, auth, carry, cto, db as D, integrations, licence, netguard, network, report, runner, sla, triage, webtests, workflow
+from . import areas, auth, carry, cto, db as D, integrations, licence, netguard, network, report, runner, sla, sso, triage, webtests, workflow
 from .auth import current_user, get_db, require
 from .engine import ALL_CHECKS, to_sarif
 from .scanners.base import hide
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -80,7 +81,8 @@ def _cookie(resp: Response, tok: str):
 
 
 def user_out(u: D.User):
-    return {"id": u.id, "username": u.username, "name": u.name, "email": u.email, "roles": u.roles, "active": u.active}
+    return {"id": u.id, "username": u.username, "name": u.name, "email": u.email, "roles": u.roles, "active": u.active,
+            "signs_in": "Google" if (u.sso_subject or "").startswith("google:") else "Single sign-on" if u.sso_subject or not u.password_hash else "Password"}
 
 
 # ---------------- startup / seeding ----------------
@@ -168,7 +170,7 @@ def _demo_people(db) -> list[dict]:
 
 @app.get("/api/auth/config")
 def auth_config(db=Depends(get_db)):
-    return {"sso": auth.oidc_enabled(), "sso_name": auth.OIDC["name"], "demo": DEMO,
+    return {"sso": [{"key": k, "name": p["name"]} for k, p in sso.providers().items()], "sso_problems": sso.PROBLEMS, "demo": DEMO,
             "demo_users": _demo_people(db) if DEMO else []}
 
 
@@ -216,40 +218,87 @@ def me(u=Depends(current_user)):
     return user_out(u)
 
 
-@app.get("/api/auth/oidc/login")
-def oidc_login(response: Response):
-    if not auth.oidc_enabled():
-        raise HTTPException(404, "SSO not configured")
-    state, nonce = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
-    r = RedirectResponse(auth.oidc_login_url(state, nonce))
-    r.set_cookie("paysec_oidc_state", state, httponly=True, samesite="lax", max_age=600)
+SIGNIN_COOKIE = "paysec_signin"
+
+
+def _signin_problem(db, key: str, e: sso.Refused) -> RedirectResponse:
+    D.audit(db, "", "sso_refused", f"{key}: {e.code}" + (f" ({e.detail})" if e.detail else ""))
+    db.commit()
+    r = RedirectResponse(f"/?signin={e.code}", status_code=303)
+    r.delete_cookie(SIGNIN_COOKIE, path="/api/auth")
     return r
 
 
-@app.get("/api/auth/oidc/callback")
-def oidc_callback(request: Request, code: str, state: str, db=Depends(get_db)):
-    if not secrets.compare_digest(state, request.cookies.get("paysec_oidc_state", "")):
-        raise HTTPException(400, "Sign-in state mismatch")
-    info = auth.oidc_exchange(code)
-    given, info["roles"] = info["roles"], auth.keep_duties_apart(info["roles"])
-    if given != info["roles"]:
-        D.audit(db, info["username"].lower(), "sso_admin_role_ignored", f"The directory gives {given}. An Admin can't also have a review role.")
-    u = db.query(D.User).filter_by(sso_subject=info["sub"]).first()
-    if not u:
-        u = D.User(username=info["username"].lower(), name=info["name"], email=info["email"], roles=info["roles"], sso_subject=info["sub"])
-        db.add(u)
-    else:
-        u.roles, u.name = info["roles"], info["name"]
-    if u.active is False:
-        D.audit(db, u.username, "login_refused", "access removed")
-        db.commit()
-        raise HTTPException(403, "Your access to PaySec was removed. Ask an Admin.")
+@app.get("/api/auth/{key}/login")
+def sso_login(key: str, db=Depends(get_db)):
+    if key not in sso.providers():
+        raise HTTPException(404, "This sign-in is not set up")
+    try:
+        url, keep = sso.start(key)
+    except sso.Refused as e:
+        return _signin_problem(db, key, e)
+    r = RedirectResponse(url, status_code=303)
+    r.set_cookie(SIGNIN_COOKIE, keep, httponly=True, samesite="lax", max_age=600, path="/api/auth", secure=os.environ.get("PAYSEC_SECURE_COOKIE", "0") == "1")
+    return r
+
+
+@app.get("/api/auth/{key}/callback")
+def sso_callback(key: str, request: Request, code: str = "", state: str = "", error: str = "", db=Depends(get_db)):
+    if key not in sso.providers():
+        raise HTTPException(404, "This sign-in is not set up")
+    try:
+        kept = (request.cookies.get(SIGNIN_COOKIE, "").split(".") + [""] * 4)[:4]
+        if kept[0] != key or not kept[1] or not secrets.compare_digest(state.encode(), kept[1].encode()):
+            raise sso.Refused("address")
+        if error or not code:
+            raise sso.Refused("cancelled" if error in ("access_denied", "") else "provider", re.sub(r"[^a-z_]", "", error)[:40])
+        said = sso.finish(key, code, kept[2], kept[3])
+        u = _google_user(db, sso.google_person(said)) if key == "google" else _company_user(db, sso.company_person(said))
+        if u.active is False:
+            raise sso.Refused("removed", u.username)
+    except sso.Refused as e:
+        db.rollback()
+        return _signin_problem(db, key, e)
+    D.audit(db, u.username, "login_sso", sso.providers()[key]["name"])
     db.commit()
-    r = RedirectResponse("/")
+    r = RedirectResponse("/", status_code=303)
+    r.delete_cookie(SIGNIN_COOKIE, path="/api/auth")
     _cookie(r, auth.new_session(db, u))
-    D.audit(db, u.username, "login_sso")
-    db.commit()
     return r
+
+
+def _company_user(db, info: dict) -> D.User:
+    """The company sign-in may bring new people. Its groups set the role each time, if groups are mapped."""
+    if info["roles"] is not None and (given := info["roles"]) != (kept := auth.keep_duties_apart(given)):
+        D.audit(db, info["username"], "sso_admin_role_ignored", f"The directory gives {given}. An Admin can't also have a review role.")
+        info["roles"] = kept
+    u = db.query(D.User).filter_by(sso_subject=info["sub"]).first()
+    if not u and (u := db.query(D.User).filter_by(username=info["username"]).first()):
+        if u.sso_subject or u.password_hash:  # never hand over an account somebody else may be using
+            raise sso.Refused("other_account", info["username"])
+        u.sso_subject = info["sub"]
+    if not u:
+        u = D.User(username=info["username"], name=info["name"], email=info["email"], roles=info["roles"] or ["viewer"], sso_subject=info["sub"])
+        db.add(u)
+    u.name = info["name"]
+    if info["roles"] is not None:
+        u.roles = info["roles"]
+    db.flush()
+    return u
+
+
+def _google_user(db, info: dict) -> D.User:
+    """Only people an Admin has added, by email. Roles are never taken from Google."""
+    u = db.query(D.User).filter_by(sso_subject=info["sub"]).first()
+    if u:
+        return u
+    same = db.query(D.User).filter((func.lower(D.User.email) == info["email"]) | (D.User.username == info["email"])).all()
+    if len(same) != 1:
+        raise sso.Refused("not_added" if not same else "other_account", info["email"])
+    if same[0].sso_subject:  # the address now belongs to somebody else, or this person uses the company sign-in
+        raise sso.Refused("other_account", info["email"])
+    same[0].sso_subject = info["sub"]
+    return same[0]
 
 
 # ---------------- applications & triage ----------------
@@ -1101,7 +1150,7 @@ def create_user(body: UserIn, u=Depends(require("admin")), db=Depends(get_db)):
         raise HTTPException(409, "Username taken")
     if body.password:
         _check_password(body.password)
-    x = D.User(username=username, name=body.name.strip(), email=body.email, roles=roles, password_hash=auth.hash_password(body.password) if body.password else "")
+    x = D.User(username=username, name=body.name.strip(), email=body.email.strip().lower(), roles=roles, password_hash=auth.hash_password(body.password) if body.password else "")
     db.add(x)
     D.audit(db, u.username, "user_created", f"{x.username} {roles}")
     db.commit()
@@ -1112,6 +1161,7 @@ class UserChange(BaseModel):
     roles: list[str] | None = None
     active: bool | None = None
     password: str | None = None
+    sso_only: bool = False   # no password any more; the next single sign-on with this name or email is joined to the account
 
 
 @app.patch("/api/users/{uid}")
@@ -1135,6 +1185,14 @@ def update_user(uid: int, body: UserChange, u=Depends(require("admin")), db=Depe
         x.password_hash = auth.hash_password(body.password)
         _end_sessions(db, x.id)
         D.audit(db, u.username, "user_password_reset", x.username)
+    elif body.sso_only:
+        if not sso.providers():
+            raise HTTPException(400, "Single sign-on is not set up yet.")
+        if x.id == u.id:
+            raise HTTPException(400, "You can't do this to yourself, because you could be locked out. Ask another Admin.")
+        x.password_hash, x.sso_subject = "", ""
+        _end_sessions(db, x.id)
+        D.audit(db, u.username, "user_switched_to_sso", x.username)
     db.commit()
     return user_out(x)
 
@@ -1184,7 +1242,7 @@ def change_my_password(body: PasswordIn, request: Request, u=Depends(current_use
 @app.get("/api/settings")
 def settings(u=Depends(current_user)):
     return {"version": VERSION, "weakness_list": {k: sca.advisories()[k] for k in ("as_of", "count", "source")}, "licence": licence.status(), "integrations": integrations.configured(),
-            "sso": {"enabled": auth.oidc_enabled(), "name": auth.OIDC["name"], "issuer": auth.OIDC["issuer"]},
+            "sso": [{"name": p["name"], "issuer": p["issuer"], "note": ("Roles come from groups" if k == "oidc" and sso.group_roles() else "Roles are set here by an Admin")} for k, p in sso.providers().items()],
             "sandbox": bool(runner.SANDBOX), "git_token": bool(os.environ.get("PAYSEC_GIT_TOKEN")), "scan_roots": runner.SCAN_ROOTS, "database": D.engine.url.get_backend_name(),
             "engines": external.available(), "roles": workflow.ROLES, "fp_reasons": workflow.FP_REASONS, "checks": ALL_CHECKS, "demo": DEMO,
             "ip_days": D.IP_DAYS, "areas": areas.as_dicts(), "sla": sla.policy(), "max_risk_days": MAX_RISK_DAYS}

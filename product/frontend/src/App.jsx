@@ -21,7 +21,11 @@ function Login({ onIn, onTour }) {
   const [u, setU] = useState("");
   const [p, setP] = useState("");
   const [err, setErr] = useState("");
-  useEffect(() => { api("/auth/config").then(setCfg).catch(() => setCfg({})); }, []);
+  useEffect(() => { api("/auth/config").then((c) => {
+    setCfg(c);
+    const why = new URLSearchParams(window.location.search).get("signin");  // a short code. The words come from the server's own list.
+    if (why) { if (Object.hasOwn(c.sso_problems, why)) setErr(c.sso_problems[why]); window.history.replaceState(null, "", "/"); }
+  }).catch(() => setCfg({})); }, []);
   const submit = async (e) => {
     e.preventDefault();
     setErr("");
@@ -31,11 +35,12 @@ function Login({ onIn, onTour }) {
   return (
     <div className="login"><div className="box">
       <div className="row" style={{ marginBottom: 8 }}><Shield /><div><b style={{ fontSize: 18 }}>PaySec Review</b><div className="muted small">Payments security review platform</div></div></div>
-      {cfg?.sso && <a className="btn gold" style={{ width: "100%", justifyContent: "center", margin: "14px 0" }} href="/api/auth/oidc/login">Sign in with {cfg.sso_name}</a>}
+      {err && <div className="err" role="alert">{err}</div>}
+      {(cfg?.sso || []).map((s) => <a key={s.key} className="btn gold" style={{ width: "100%", justifyContent: "center", marginTop: 12 }} href={`/api/auth/${s.key}/login`}>Sign in with {s.name}</a>)}
+      {cfg?.sso?.length > 0 && <p className="muted small" style={{ margin: "14px 0 0" }}>Or use a PaySec password:</p>}
       <form onSubmit={submit}>
         <label>Username</label><input value={u} onChange={(e) => setU(e.target.value)} autoFocus autoComplete="username" />
         <label>Password</label><input type="password" value={p} onChange={(e) => setP(e.target.value)} autoComplete="current-password" />
-        {err && <div className="err">{err}</div>}
         <button className="btn" style={{ marginTop: 14, width: "100%", justifyContent: "center" }}>Sign in</button>
       </form>
       {cfg?.demo && (<>

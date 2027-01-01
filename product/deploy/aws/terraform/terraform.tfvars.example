@@ -14,6 +14,8 @@ demo_mode           = false
 #   PAYSEC_OIDC_CLIENT_ID     = "..."
 #   PAYSEC_OIDC_CLIENT_SECRET = "..."
 #   PAYSEC_OIDC_REDIRECT_URI  = "https://paysec.bank.internal/api/auth/oidc/callback"
+#   PAYSEC_OIDC_GROUP_ROLES   = "<group id>=tiso,<group id>=ciso"
+#   PAYSEC_GOOGLE_CLIENT_ID, PAYSEC_GOOGLE_CLIENT_SECRET, PAYSEC_GOOGLE_REDIRECT_URI, PAYSEC_GOOGLE_DOMAIN: see docs/SINGLE-SIGN-ON.md
 #   PAYSEC_GIT_TOKEN          = "..."
 #   PAYSEC_GIT_HOSTS          = "github.com"
 # }

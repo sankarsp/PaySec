@@ -385,9 +385,14 @@ export function Findings({ me, param, say, refreshQueue }) {
   </>);
 }
 
-/* The 31 web and API attack types. The scans fill in the ones they can check; a Security tester adds the rest. */
-const WT = { found: ["Scan found a problem", "bad"], clear: ["Scanned, nothing open", "ok"], waiting: ["Not scanned yet", ""], person: ["Needs a person", "hand"], pass: ["No issue", "ok"], issue: ["Issue found", "bad"], na: ["Does not apply", ""] };
-const wtState = (r) => (r.status === "todo" ? r.scan.state : r.status);
+/* The 31 web and API attack types, grouped by the answer: a problem, checked and fine, or not tested. */
+const WT = [
+  ["problem", "With a problem", "bad", "Open a line to see each problem and where it is."],
+  ["ok", "Checked, no problem found", "ok", "Each line says what was checked. A scan reads the code and one page of the website. It does not attack the running application, so this is not proof."],
+  ["none", "Not tested yet", "hand", "Nobody has looked at these. Most need a person, because PaySec has no automatic check for them."],
+  ["na", "Does not apply", "", "A Security tester ruled these out for this application."],
+];
+const wtGroup = (r) => (r.found > 0 || r.status === "issue" ? "problem" : r.status === "na" ? "na" : r.status === "pass" || r.scan.state === "clear" ? "ok" : "none");
 export function WebTests({ me, say, refreshQueue, param }) {
   const [apps] = useLoad(() => api("/applications"));
   const [appId, setApp] = useState(parseParam(param).app || "");
@@ -397,7 +402,6 @@ export function WebTests({ me, say, refreshQueue, param }) {
   const [edit, setEdit] = useState(null); // { key, status, note }
   const [issue, setIssue] = useState(null);
   const [err, setErr] = useState("");
-  const [only, setOnly] = useState("");
   const id = (apps || []).some((a) => String(a.id) === appId) ? appId : (apps && apps[0] ? String(apps[0].id) : "");
   const load = () => { if (id) api(`/applications/${id}/web-tests`).catch((e) => { say(e.message); return []; }).then((r) => { setRows(r); const last = r.filter((x) => x.authorised_by).sort((a, b) => (a.at < b.at ? 1 : -1))[0]; setAuth({ authorised_by: last?.authorised_by || "", authorisation_ref: last?.authorisation_ref || "" }); }); };
   useEffect(() => { setRows(null); setEdit(null); load(); }, [id]); // eslint-disable-line
@@ -405,31 +409,31 @@ export function WebTests({ me, say, refreshQueue, param }) {
   if (!apps.length) return <div className="card">You have not been given an application yet.</div>;
   if (!rows) return <Loading />;
   const can = me.roles.includes("pentester");
-  const n = (...s) => rows.filter((r) => s.includes(wtState(r))).length;
-  const byHand = n("pass", "issue", "na"), byScan = n("found", "clear");
-  const pct = (x) => (100 * x) / rows.length + "%";
+  const inGroup = (g) => rows.filter((r) => wtGroup(r) === g);
+  const open = (r) => { setErr(""); setEdit({ key: r.key, status: r.status === "na" ? "na" : "pass", note: r.status === "pass" || r.status === "na" ? r.note : "" }); };
   const save = async () => { setErr(""); try { setRows(await api(`/applications/${id}/web-tests/${edit.key}`, { method: "PUT", body: { status: edit.status, note: edit.note, ...auth } })); setEdit(null); say("Result saved"); } catch (e) { setErr(e.message); } };
-  const shown = rows.filter((r) => !only || wtState(r) === only);
+  const checkedBy = (r) => (<>
+    {r.status !== "todo" && <div className="small"><b>Checked by {r.tester}</b>, {fmt(r.at)}. {r.note}</div>}
+    {r.found > 0 && <details className="small wt-found"><summary><b>{r.found === 1 ? "1 problem" : `${r.found} problems`} in the last scan</b></summary><ul>{r.found_first.map((f) => <li key={f.id}><a href={`#findings/scan_id=${f.scan_id}&id=${f.id}`}>{f.title}</a> <span className="mono muted">{f.file}{f.line ? ":" + f.line : ""}</span></li>)}{r.found > 5 && <li className="muted">and {r.found - 5} more on the Findings page</li>}</ul></details>}
+    {r.found === 0 && r.scan.state === "clear" && <div className="small"><b>Checked by the scan.</b> {r.scan.why}</div>}
+    {r.status === "todo" && !r.found && r.scan.state !== "clear" && <div className="small"><b>{r.scan.label}.</b> {r.scan.why}</div>}
+  </>);
+  const form = (r) => (<div className="wt-form">
+    <div className="row" role="group" aria-label="Your result">{[["pass", "No problem"], ["issue", "Problem found"], ["na", "Does not apply"]].map(([k, l]) => <button key={k} className={"btn sm " + (edit.status === k ? "" : "ghost")} aria-pressed={edit.status === k} onClick={() => { if (k === "issue") { setEdit(null); setIssue(r); } else setEdit({ ...edit, status: k }); }}>{l}</button>)}</div>
+    <label htmlFor="wt-note">{edit.status === "na" ? "Why it does not apply" : "What you tried, and what happened"}</label><textarea id="wt-note" rows="2" value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} />
+    {edit.status === "pass" && <div className="grid g2"><div><label htmlFor="wt-by">Testing authorised by</label><input id="wt-by" value={auth.authorised_by} onChange={(e) => setAuth({ ...auth, authorised_by: e.target.value })} placeholder="Name, title" /></div>
+      <div><label htmlFor="wt-ref">Authorisation reference</label><input id="wt-ref" value={auth.authorisation_ref} onChange={(e) => setAuth({ ...auth, authorisation_ref: e.target.value })} placeholder="Change, ticket or email" /></div></div>}
+    {err && <div className="err">{err}</div>}
+    <div className="row" style={{ marginTop: 10 }}><button className="btn sm" onClick={save}>Save result</button><button className="btn sm ghost" onClick={() => setEdit(null)}>Cancel</button></div></div>);
   return (<>
     {issue && <AddFinding preset={{ application_id: id, area: issue.key === "authentication" ? "2FA" : "DAST & API", title: issue.name + ": ", topic: issue.key, ...auth }} onClose={() => setIssue(null)} onAdded={(f) => { setIssue(null); load(); refreshQueue(); say(`Finding #${f.id} sent to the TISO`); }} />}
     <div className="card" style={{ marginBottom: 14 }}>
-      <div className="grid g3"><div><label htmlFor="wt-app">Application</label><select id="wt-app" value={id} onChange={(e) => setAppId(e.target.value)}>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
-        {can && <><div><label htmlFor="wt-by">Testing authorised by</label><input id="wt-by" value={auth.authorised_by} onChange={(e) => setAuth({ ...auth, authorised_by: e.target.value })} placeholder="Name, title" /></div>
-          <div><label htmlFor="wt-ref">Authorisation reference</label><input id="wt-ref" value={auth.authorisation_ref} onChange={(e) => setAuth({ ...auth, authorisation_ref: e.target.value })} placeholder="Change, ticket or email" /></div></>}</div>
-      <p style={{ margin: "14px 0 6px" }}><b>{byScan} checked by the scans.</b> <b>{byHand} checked by a person.</b> <span className="muted">{n("person")} need a person{n("waiting") ? ` · ${n("waiting")} not scanned yet` : ""}</span></p>
-      <div className="wt-bar" role="img" aria-label={`Of ${rows.length}: ${byHand} checked by a person, ${byScan} by the scans`}><i style={{ width: pct(byHand) }} /><i className="scan" style={{ width: pct(byScan) }} /></div>
-      <p className="muted small">This page fills itself in after each scan. A scan reads the code and one page of the website. It does not attack the running application, so "nothing found" is not proof. {can ? "Where it says Needs a person, try the attack on a test system, with permission, and press the result. You can add your own result to any line." : "A Security tester can add a result to any line."}</p>
-      <select aria-label="Show" style={{ width: 220 }} value={only} onChange={(e) => setOnly(e.target.value)}><option value="">Show all</option>{Object.entries(WT).filter(([k]) => n(k) || k === only).map(([k, v]) => <option key={k} value={k}>{v[0]} ({n(k)})</option>)}</select></div>
-    {["Server side", "Browser side", "Advanced"].map((g) => { const list = shown.filter((r) => r.group === g); return list.length ? (<div className="card" key={g} style={{ marginBottom: 14 }}><h3>{g} <span className="muted small">{list.length}</span></h3><table className="wt"><tbody>
-      {list.map((r) => (<tr key={r.key}><td><b>{r.name}</b><div className="muted small">{r.try}</div>
-        {r.found > 0 ? <details className="small wt-found"><summary><b>{r.status === "todo" ? "See what the scan found" : `The scans also have ${r.found} open here`}</b></summary><ul>{r.found_first.map((f) => <li key={f.id}><a href={`#findings/scan_id=${f.scan_id}&id=${f.id}`}>{f.title}</a> <span className="mono muted">{f.file}{f.line ? ":" + f.line : ""}</span></li>)}{r.found > 5 && <li className="muted">and {r.found - 5} more on the Findings page</li>}</ul></details>
-          : r.scan.why && <div className="muted small">{r.status === "todo" ? "" : `Scan: ${r.scan.label.toLowerCase()}. `}{r.scan.why}</div>}
-        {edit?.key === r.key ? (<div style={{ marginTop: 8 }}><label htmlFor="wt-note">{edit.status === "na" ? "Why it does not apply" : "What you tried, and what happened"}</label><textarea id="wt-note" rows="2" value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} />{err && <div className="err">{err}</div>}
-          <div className="row" style={{ marginTop: 8 }}><button className="btn sm" onClick={save}>Save result</button><button className="btn sm ghost" onClick={() => setEdit(null)}>Cancel</button></div></div>)
-          : r.note && <div className="small" style={{ marginTop: 4 }}>{r.note} <span className="muted">· {r.tester}, {fmt(r.at)}</span></div>}</td>
-        <td className="wt-s"><span className={"wt-r " + WT[wtState(r)][1]}>{r.status === "todo" ? r.scan.label : WT[r.status][0]}</span>{wtState(r) !== "person" && wtState(r) !== "waiting" && <div className="muted small">{r.status === "todo" ? "by scan" : "by a person"}</div>}</td>
-        <td className="wt-b">{can && edit?.key !== r.key && <><button className="btn sm ghost" onClick={() => { setErr(""); setEdit({ key: r.key, status: "pass", note: r.status === "pass" ? r.note : "" }); }}>No issue</button><button className="btn sm ghost" onClick={() => setIssue(r)}>Issue found</button><button className="btn sm ghost" onClick={() => { setErr(""); setEdit({ key: r.key, status: "na", note: r.status === "na" ? r.note : "" }); }}>Does not apply</button></>}</td></tr>))}
-    </tbody></table></div>) : null; })}
+      <div style={{ maxWidth: 360 }}><label htmlFor="wt-app">Application</label><select id="wt-app" value={id} onChange={(e) => setAppId(e.target.value)}>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+      <p style={{ margin: "14px 0 10px" }}>PaySec follows {rows.length} ways to attack a web application and its APIs. Each one is in one of these groups. The page updates after every scan.</p>
+      <div className="grid g3">{WT.slice(0, 3).map(([g, title, tone]) => <button key={g} className={"wt-tile " + tone} disabled={!inGroup(g).length} onClick={() => document.getElementById("wt-" + g)?.scrollIntoView({ behavior: "smooth" })}><b>{inGroup(g).length}</b><span>{title}</span></button>)}</div></div>
+    {WT.map(([g, title, tone, text]) => { const list = inGroup(g); return list.length ? (<section className="card" key={g} id={"wt-" + g} style={{ marginBottom: 14 }}><h3 className={"wt-h " + tone}>{title} · {list.length}</h3><p className="muted small" style={{ margin: "0 0 6px" }}>{text}{g === "none" && can ? " Try the attack on a test system, with permission, then press Add a result." : ""}</p>
+      {list.map((r) => (<div className="wt-row" key={r.key}><div><b>{r.name}</b><div className="muted small">{r.try}</div>{checkedBy(r)}{edit?.key === r.key && form(r)}</div>
+        {can && edit?.key !== r.key && <button className="btn sm ghost" aria-label={`Add a result for ${r.name}`} onClick={() => open(r)}>{r.status === "todo" ? "Add a result" : "Change"}</button>}</div>))}</section>) : null; })}
   </>);
 }
 
@@ -622,7 +626,7 @@ export function Settings({ me, say }) {
         {s.weakness_list && <tr><td>List of weak packages</td><td>{s.weakness_list.count.toLocaleString()} weaknesses, as of {s.weakness_list.as_of}<div className="muted small">Source: {s.weakness_list.source}. Works offline.</div></td></tr>}
         <tr><td>Scan sandbox</td><td>{s.sandbox ? "Sealed (no network)" : "In-process (laptop mode)"}</td></tr>
         <tr><td>Scan roots</td><td className="mono">{s.scan_roots.length ? s.scan_roots.join(", ") : "Any folder"}</td></tr>
-        <tr><td>Single sign-on</td><td><Yes v={s.sso.enabled} /> {s.sso.enabled && s.sso.issuer}</td></tr></tbody></table>
+        <tr><td>Single sign-on</td><td>{s.sso.length ? s.sso.map((x) => <div key={x.name}><span className="ok">● {x.name}</span> <span className="muted small">{x.note}</span></div>) : <Yes v={false} />}</td></tr></tbody></table>
       <h3 style={{ marginTop: 16 }}>Scan engines</h3>
       <table><tbody><tr><td>PaySec rules</td><td><span className="ok">● Built in</span> · payments-specific checks, always on</td></tr>
         {Object.entries(s.engines || {}).map(([k, v]) => <tr key={k}><td>{ENGINE_NAME[k]}</td><td>{v.installed ? <span className="ok">● {v.version}</span> : <span className="muted">○ Not installed</span>}
@@ -638,21 +642,22 @@ export function Settings({ me, say }) {
       <p className="small muted">Sign-offs after the re-test: {s.sla.signoff} working days in total. A failed re-test does not reset the clock. Weekends{s.sla.holidays.length ? ` and ${s.sla.holidays.length} listed holidays` : ""} don't count. Your administrator can change these on the server.</p></div>
     {!s.demo && <ChangePassword say={say} />}
     {users && <div className="card" style={{ gridColumn: "span 2" }}><h3>People and roles</h3>
-      <table><thead><tr><th>Username</th><th>Name</th><th>Roles</th><th>Access</th><th></th></tr></thead><tbody>
-        {users.map((u) => <PersonRow key={u.id} u={u} me={me} roles={s.roles} onChange={reloadUsers} say={say} />)}</tbody></table>
+      <table><thead><tr><th>Username</th><th>Name</th><th>Roles</th><th>Signs in with</th><th>Access</th><th></th></tr></thead><tbody>
+        {users.map((u) => <PersonRow key={u.id} u={u} me={me} sso={s.sso.length > 0} roles={s.roles} onChange={reloadUsers} say={say} />)}</tbody></table>
       <p className="muted small"><b>Someone left?</b> Remove their access. They are signed out straight away, and their past sign-offs stay for the auditors. An account that was never used can be deleted.</p>
       <h3 style={{ marginTop: 16 }}>Add a person</h3>
       <div className="grid g4" style={{ marginTop: 12 }}>
         <input placeholder="username" value={nu.username} onChange={(e) => setNu({ ...nu, username: e.target.value })} />
         <input placeholder="Full name" value={nu.name} onChange={(e) => setNu({ ...nu, name: e.target.value })} />
+        <input placeholder="Email" type="email" value={nu.email} onChange={(e) => setNu({ ...nu, email: e.target.value })} />
         <select value={nu.roles[0]} onChange={(e) => setNu({ ...nu, roles: [e.target.value] })}>{Object.entries(s.roles).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <input type="password" placeholder="Password (12+ chars, or blank for SSO)" value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} />
-      </div>{err && <div className="err">{err}</div>}<button className="btn sm" style={{ marginTop: 10 }} disabled={!nu.username || !nu.name} onClick={addUser}>Add person</button></div>}
+        <input type="password" placeholder="Password" value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} />
+      </div>{err && <div className="err">{err}</div>}<button className="btn sm" style={{ marginTop: 10 }} disabled={!nu.username || !nu.name} onClick={addUser}>Add person</button><p className="muted small">A password needs at least 12 characters. Leave it empty if the person uses single sign-on. For Google, fill in the email of their Google account.</p></div>}
   </div>);
 }
 
 /* One person: change roles, reset the password, remove or give back access, or delete an account that was never used. */
-function PersonRow({ u, me, roles, onChange, say }) {
+function PersonRow({ u, me, sso, roles, onChange, say }) {
   const [mode, setMode] = useState("");
   const [picked, setPicked] = useState(u.roles);
   const [pw, setPw] = useState("");
@@ -660,15 +665,15 @@ function PersonRow({ u, me, roles, onChange, say }) {
   const self = u.id === me.id;
   const close = () => { setMode(""); setErr(""); setPw(""); setPicked(u.roles); };
   const send = async (method, body, msg) => { setErr(""); try { await api("/users/" + u.id, { method, body }); close(); onChange(); window.dispatchEvent(new Event("paysec-people")); say(msg); } catch (e) { setErr(e.message); } };
-  return (<><tr><td>{u.username}</td><td>{u.name}{self && <span className="muted"> (you)</span>}</td><td>{u.roles.map((r) => ROLE_LABEL[r]).join(", ")}</td><td>{u.active ? <span className="ok">Yes</span> : <span className="muted">Removed</span>}</td>
+  return (<><tr><td>{u.username}</td><td>{u.name}{self && <span className="muted"> (you)</span>}</td><td>{u.roles.map((r) => ROLE_LABEL[r]).join(", ")}</td><td>{u.signs_in}{u.email && u.email !== u.username && <div className="muted small">{u.email}</div>}</td><td>{u.active ? <span className="ok">Yes</span> : <span className="muted">Removed</span>}</td>
     <td className="row">{!mode && <><button className="btn sm ghost" onClick={() => setMode("roles")}>Change roles</button><button className="btn sm ghost" onClick={() => setMode("password")}>Reset password</button>
       {!self && (u.active ? <button className="btn sm ghost" onClick={() => setMode("remove")}>Remove access</button> : <button className="btn sm ghost" onClick={() => send("PATCH", { active: true }, `${u.name} can sign in again`)}>Give back access</button>)}
       {!self && <button className="btn sm ghost" onClick={() => setMode("delete")}>Delete</button>}</>}</td></tr>
-    {(mode || err) && <tr><td colSpan="5">
+    {(mode || err) && <tr><td colSpan="6">
       {mode === "roles" && <><div className="row">{Object.entries(roles).map(([k, v]) => <label key={k} style={{ fontWeight: 400, margin: 0, display: "inline-flex", alignItems: "center", gap: 6 }}><input type="checkbox" style={{ width: "auto" }} checked={picked.includes(k)} onChange={(e) => setPicked(e.target.checked ? [...picked, k] : picked.filter((x) => x !== k))} /> {v}</label>)}</div>
         <div className="row" style={{ marginTop: 8 }}><button className="btn sm" disabled={!picked.length} onClick={() => send("PATCH", { roles: picked }, "Roles changed")}>Save roles</button><button className="btn sm ghost" onClick={close}>Cancel</button></div></>}
       {mode === "password" && <><label htmlFor={"pw" + u.id}>New password for {u.name}, at least 12 characters. They are signed out everywhere.</label><input id={"pw" + u.id} type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} style={{ maxWidth: 320 }} />
-        <div className="row" style={{ marginTop: 8 }}><button className="btn sm" disabled={pw.length < 12} onClick={() => send("PATCH", { password: pw }, "Password reset")}>Reset password</button><button className="btn sm ghost" onClick={close}>Cancel</button></div></>}
+        <div className="row" style={{ marginTop: 8 }}><button className="btn sm" disabled={pw.length < 12} onClick={() => send("PATCH", { password: pw }, "Password reset")}>Reset password</button>{sso && !self && <button className="btn sm ghost" onClick={() => send("PATCH", { sso_only: true }, `${u.name} now uses single sign-on`)}>No password: single sign-on only</button>}<button className="btn sm ghost" onClick={close}>Cancel</button></div></>}
       {mode === "remove" && <><p style={{ margin: "0 0 8px" }}>Remove access for <b>{u.name}</b>? They are signed out now and can't sign in. Their history stays, and you can give access back.</p>
         <div className="row"><button className="btn sm" onClick={() => send("PATCH", { active: false }, `${u.name} can no longer sign in`)}>Yes, remove access</button><button className="btn sm ghost" onClick={close}>Cancel</button></div></>}
       {mode === "delete" && <><p style={{ margin: "0 0 8px" }}>Delete the account of <b>{u.name}</b>? This can't be undone. It works only if the account was never used for a scan or sign-off.</p>

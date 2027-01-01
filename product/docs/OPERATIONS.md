@@ -78,6 +78,20 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.6.1 to 1.7.0
+
+No database change. One new package (`PyJWT`) is installed with the update.
+
+**Single sign-on** (see [SINGLE-SIGN-ON.md](SINGLE-SIGN-ON.md)):
+
+- **Microsoft Entra ID:** groups now give the right role. Before, everyone arrived as a Viewer, because Microsoft sends groups in the sign-in token only and PaySec did not read it.
+- **Google:** new. Only people an Admin has added can use it.
+- The token is now checked in full: signature, sender, receiver, time and a one-time value. The issuer address must be exactly the one your sign-in service gives for itself. Microsoft's shared `common` address is refused, because it lets any company in.
+- If no groups are mapped, roles are set in PaySec and are no longer reset at each sign-in.
+- Someone who arrives with the name of an existing password account is refused, not joined to it. An Admin can switch that account under **Settings → People and roles → Reset password → No password: single sign-on only**.
+
+**Web & API tests** is now in groups: with a problem, checked with no problem found, and not tested yet. Each line says what was checked.
+
 ## Upgrading from 1.6.0 to 1.6.1
 
 No database change. The **Web & API tests** page fills itself in after each scan.
