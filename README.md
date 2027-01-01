@@ -1,59 +1,123 @@
 # PaySec Review
 
-PaySec Review is a payments security review platform by SP Sankar. This repository holds the live website demo and sample reports published at https://paymentconsultant.top/PaySec/, and the real product in `product/` (see `product/README.md`).
+PaySec Review is a payments security review platform by SP Sankar. This repository holds the live website demo and sample reports published at https://paymentconsultant.top/PaySec/, and the real product in `product/` (see [product/README.md](product/README.md)).
 
-## What's here
-
-```
-site/PaySec/
-  index.html                  Interactive demo: scan, findings, role-based sign-off, guided tour
-  sample-report.html          Sample assessment report (fictional client)
-  security.html               Security & trust page
-  trial.html                  30-day trial request page
-  assets/
-    main-r15.js               Demo app (React, compiled)
-    main-CSoD9xGc.css         Demo styles
-    report-r6.js              Report renderer and shared React runtime (compiled)
-    report-r6.css             Report styles (desktop, phone and print/PDF)
-    report-page-r6.js         Loads the sample report
-    roles-r5.js               "Roles & sign-off" section of the sample report
-  product/
-    sample-drive-report.html  Sample report from the drive scanner
-    product.css               Styles for the product section and drive report
-```
-
-The `.js` files are compiled bundles. The original React source was not kept, so changes so far have been made directly in these files.
-
-## Sign-off workflow in the demo
-
-Each finding moves through role-based steps, and one person can't sign two steps of the same finding.
-
-- **Real issue:** Pen tester identifies → Dev fixes → Pen tester re-tests → TISO approves → ITAO closes. A failed re-test goes back to Dev.
-- **False positive:** Pen tester proposes it with evidence → TISO approves or rejects. A Critical also needs the ISO (second line) to endorse the dismissal. The ISO can challenge any dismissal, which sends it back to the TISO.
-- **Suppression:** an approved false positive isn't raised again on the next scan while its code is unchanged. It comes back automatically if the code changes.
-- Dismissed findings stay on the record. Reports show "raised / dismissed / confirmed" counts and a "Dismissed as false positives" table with Pen tester, TISO and ISO review.
-
-## Deploying
-
-Upload the contents of `site/PaySec/` to `public_html/PaySec/` on the hosting account (cPanel File Manager or FTP). When a script or stylesheet changes, save it under a new version name (for example `main-r16.js`) and update the reference in the HTML, so browsers don't keep showing a cached copy.
-
-Missing: the demo page links to `media/paysec-review-demo.mp4` and `media/PaySec-Review-product-sheet.pdf`, but the `media/` folder on the server is empty, so those links are broken until the files are uploaded.
+**Latest version: 1.7.0** (1 January 2027) · [Change log](#change-log) · [Upgrade steps](product/docs/OPERATIONS.md)
 
 ## Change log
 
-**2026-12-31 · PaySec Review 1.3.0**
-- Findings can be added by hand, so all 19 review areas go through the sign-off. New checklist of 31 web and API attack types, with results in the report, and seven more code checks. New fake-package check. The scan screen lists what each check covers.
+What changed for the people who use it. The details and upgrade steps for each version are in [product/docs/OPERATIONS.md](product/docs/OPERATIONS.md).
 
-**2026-12-31 · PaySec Review 1.2.0**
-- Code can't hide from the scanners, live checks refuse internal addresses, and people see only the applications they were given. See `product/docs/OPERATIONS.md` before upgrading.
+### 1.7.0 · 1 January 2027
+- **New:** sign in with Google, for people an Admin has added.
+- **Fixed:** with Microsoft sign-in, everyone became a Viewer. People now get the role of their company group.
+- **Safer:** every sign-in answer is fully checked, and a password account is never joined to single sign-on by itself.
+- **Clearer:** Web & API tests is now in three groups: with a problem, checked with no problem found, and not tested yet.
+- **New guide:** [single sign-on](product/docs/SINGLE-SIGN-ON.md) for IT teams.
 
-**2026-12-31**
-- Moved the page from `/pen-test/` to `/PaySec/`. `/pen-test/` and `/paysec/` on the server each have an `.htaccess` that redirects to `/PaySec/`, so old links keep working.
+### 1.6.1 · 1 January 2027
+- **Changed:** the Web & API tests page fills itself in after each scan, and says what was checked and what needs a person. Scan each application once after upgrading.
 
-**2026-12-20**
+### 1.6.0 · 1 January 2027
+- **New:** CTO report, with the position, what to decide, what to fix first and what was not tested.
+- **Fixed:** short passwords and card numbers could be readable in some code examples. They are now hidden everywhere, and stored ones are cleaned. Check PDFs saved before this version before you share them.
+- **Fixed:** the assessment report and board summary count open findings only.
+- **Changed:** the Dashboard also shows Medium and Low, so the boxes add up.
+
+### 1.5.7 · 1 January 2027
+- **Fixed after using the product as all nine people:** the menu and My queue show only what is yours, a double click no longer starts two scans, empty folders and broken zip files are refused, and every page fits a phone.
+
+### 1.5.6 · 1 January 2027
+- **Fixed:** the Dashboard numbers and the lists they open always match.
+
+### 1.5.5 · 1 January 2027
+- **New:** "Does this application need a Security Test?" questions for every application.
+- **Fixed:** scanning again keeps the sign-off progress. It used to start over.
+- **Fixed:** the Dashboard goes down when something is fixed, times are shown in your own time zone, and New scan recovers after a wrong address.
+- **Changed:** dark blue and white colours, the same as the website.
+
+### 1.5.4 · 31 December 2026
+- **Changed:** reports are named after what was scanned.
+
+### 1.5.3 · 31 December 2026
+- **Safer:** single sign-on can't give one person both Admin and a review role.
+
+### 1.5.2 · 31 December 2026
+- **Fixed:** starting and updating on Windows and Mac, tested on both.
+
+### 1.5.1 · 31 December 2026
+- **New:** an Admin can change roles, reset passwords, remove access and delete unused accounts.
+- **Changed:** website findings are rated more fairly.
+
+### 1.5.0 · 31 December 2026
+- **New:** network results from Nessus and Nmap go through the same sign-off. The audit log shows where people act from.
+
+### 1.4.2 · 31 December 2026
+- **Safer:** PaySec scans every change to its own code, and any finding stops the change.
+
+### 1.4.1 · 31 December 2026
+- **Fixed:** everything PaySec found when it scanned itself, from 69 findings to 0.
+
+### 1.4.0 · 31 December 2026
+- **New:** about 36,000 known weaknesses in open-source packages, checked offline. New code checks for PHP, Ruby, Java and Django.
+- **Changed:** far fewer false alarms.
+
+### 1.3.2 · 31 December 2026
+- **Changed:** "pen test" is now called Security Test, and "Pen tester" is now Security tester.
+
+### 1.3.1 · 31 December 2026
+- **Fixed:** good websites were reported as "TLS certificate not trusted" on some Macs. Fewer false alarms in code.
+
+### 1.3.0 · 31 December 2026
+- **New:** findings can be added by hand, so all 19 review areas go through the sign-off. A list of 31 web and API attack types, and a check for fake packages.
+
+### 1.2.0 · 31 December 2026
+- **Safer:** code can't hide from the scanners, website checks refuse internal addresses, and people see only the applications they were given.
+
+### 1.1.0 · 31 December 2026
+- **New:** final audit by the CISO for Critical and High, fix deadlines, and time-limited risk acceptance.
+
+### Website demo, before these versions
+
+**20 December 2026**
 - Fixed the risk matrix overlapping "Detailed findings" (screen and PDF); report layout now works on phones and tablets.
 - Heat map labels in dark blue for readability.
 - Added the false-positive flow: Pen tester proposal form with evidence, TISO approve/reject, ISO endorsement for Criticals, ISO challenge, suppression on re-scan.
 - Added ISO to the role menu, the workflow diagram, the reports and the segregation-of-duties table.
 - Guided tour now shows the false-positive steps (about 70 seconds).
 - Sample drive report: added "Dismissed as false positives" and "Suppressed on this scan" sections, and phone-friendly tables.
+
+## What's here
+
+```
+site/PaySec/                  The website pages
+  index.html                  Interactive demo: scan, findings, sign-off, guided tour
+  sample-report.html          Sample assessment report (fictional client)
+  security.html               Security and trust page
+  trial.html                  30-day trial request page
+  assets/                     Scripts and styles of the demo and the sample report (compiled)
+  product/                    Sample report from the drive scanner, and its styles
+product/                      The real product
+  backend/                    Server, scanners and tests (Python)
+  frontend/                   Screens (React)
+  docs/                       Installation, operations, user guide and more
+  deploy/                     AWS set-up and the GitHub pull-request check
+  start-demo.sh, .bat         Try it on a Mac, Linux or Windows computer
+```
+
+The demo's scripts in `site/PaySec/assets/` are compiled bundles. Their original React source was not kept, so they are changed directly. The product in `product/` has its full source.
+
+## Sign-off workflow
+
+One person can't sign two steps of the same finding.
+
+- **Real issue:** Security tester reports it → TISO confirms it, and the fix deadline starts → Dev fixes → Security tester re-tests → TISO approves → ITAO signs for the business → CISO does a final audit of Critical and High findings. A failed re-test goes back to Dev.
+- **False positive:** the Security tester proposes it with evidence → TISO approves or rejects. A Critical also needs the ISO (second line). The ISO can challenge any dismissal.
+- **Next scan:** an approved false positive isn't raised again while its code is unchanged. It comes back if the code changes.
+- Dismissed findings stay on the record and in the reports.
+
+## Deploying
+
+Upload the contents of `site/PaySec/` to `public_html/PaySec/` on the hosting account (cPanel File Manager or FTP). When a script or stylesheet changes, save it under a new version name (for example `main-r43.js`) and update the reference in the HTML, so browsers don't keep showing a cached copy.
+
+Missing: the demo page links to `media/paysec-review-demo.mp4` and `media/PaySec-Review-product-sheet.pdf`, but the `media/` folder on the server is empty, so those links are broken until the files are uploaded.
