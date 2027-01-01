@@ -17,6 +17,7 @@ def test_names():
 
 def test_each_scan_gets_its_own_report_name(tmp_path, monkeypatch):
     monkeypatch.setattr(api.runner, "start", lambda sid: None)  # only the naming matters here
+    monkeypatch.setattr(api.runner, "check_git_repo", api.runner.check_git_url)  # these repositories are made up
     with TestClient(app) as c:
         login(c, "sree")
         go = lambda kind, target, **k: c.post("/api/scans", json={**AUTH, "kind": kind, "target": target, **k}).json()
@@ -27,6 +28,7 @@ def test_each_scan_gets_its_own_report_name(tmp_path, monkeypatch):
         assert b["application"] == "two/zed-pay" and go("git", "https://github.com/two/zed-pay/")["application_id"] == b["application_id"]  # another one with the same name
         assert go("git", "https://github.com/one/other", application_id=a["application_id"])["application"] == "zed-pay"  # a choice is respected
         (tmp_path / "zed-folder").mkdir()
+        (tmp_path / "zed-folder" / "a.py").write_text("ok = 1\n")
         assert go("path", str(tmp_path / "zed-folder"))["application"] == "zed-folder"
         assert go("sample", "")["application"] == "SamplePay"
         count = len(c.get("/api/applications").json())

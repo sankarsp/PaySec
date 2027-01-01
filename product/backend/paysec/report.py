@@ -50,9 +50,9 @@ REPORT = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta nam
 <h2>1. Summary</h2>
 {% if scan.summary.coverage %}<div class="box"><b>One page was checked. This is not a full test of the site.</b><br>Checked: {{ scan.summary.coverage.checked|join(', ') }}.<br>Not checked: {{ scan.summary.coverage.not_checked|join(', ') }}.</div>{% endif %}
 <div class="stats"><div><b>{{ projects|length }}</b>projects</div><div class="c"><b>{{ c.critical }}</b>critical</div><div class="h"><b>{{ c.high }}</b>high</div><div class="m"><b>{{ c.medium }}</b>medium</div><div class="l"><b>{{ c.low }}</b>low</div></div>
-<p><b>{{ raised }} raised by the scanner, {{ dismissed|length }} dismissed as false positives after manual review, {{ confirmed }} remaining.</b>
+<p><b>{{ raised }} raised, {{ dismissed|length }} dismissed as false positives after manual review, {{ confirmed }} remaining.</b>
 The counts above leave out the dismissed ones.{% if suppressed %} {{ suppressed|length }} known false positives were suppressed on this scan because their code has not changed since they were approved (section 6).{% endif %}</p>
-<p>Findings by area: {% for a, n in areas %}{{ a }} {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>
+{% if areas %}<p>Findings by area: {% for a, n in areas %}{{ a }} {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
 <p>Sign-off progress: <b>{{ closed }}</b> closed, <b>{{ in_progress }}</b> in progress, <b>{{ new }}</b> awaiting first review.{% if overdue %} <b>{{ overdue }}</b> past the deadline.{% endif %}</p>
 <p class="muted">Fix deadlines in working days, from TISO confirmation to a passed re-test: Critical {{ sla_fix.critical }}, High {{ sla_fix.high }}, Medium {{ sla_fix.medium }}, Low {{ sla_fix.low }}. Critical and High findings close only after the CISO's final audit; Medium and Low close with the ITAO.</p>
 

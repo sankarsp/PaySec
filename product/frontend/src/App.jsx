@@ -7,6 +7,10 @@ const Shield = () => (
   <svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#2f5d94" /><path d="M16 6l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V9z" fill="#fff" /><path d="M12.5 16l2.5 2.5 4.5-5" stroke="#1f3d6b" strokeWidth="2.2" fill="none" strokeLinecap="round" /></svg>
 );
 
+// Who can use a page. No entry means everyone.
+const CAN = { queue: ["pentester", "dev", "tiso", "itao", "ciso", "iso"], scan: ["pentester"], audit: ["tiso", "iso", "itao", "ciso", "admin"],
+  ...Object.fromEntries(["dashboard", "findings", "webtests", "reports"].map((p) => [p, ["pentester", "dev", "tiso", "itao", "ciso", "iso", "viewer"]])) };  // an administrator manages people, not findings
+const canSee = (me, p) => !CAN[p] || CAN[p].some((r) => me.roles.includes(r));
 const NAV = [
   ["dashboard", "Dashboard"], ["queue", "My queue"], ["findings", "Findings"], ["scan", "New scan"], ["webtests", "Web & API tests"],
   ["apps", "Applications"], ["reports", "Reports"], ["audit", "Audit log"], ["settings", "Settings"],
@@ -53,6 +57,9 @@ export default function App() {
   const [queueCount, setQueueCount] = useState(0);
   const [toast, setToast] = useState("");
   const [touring, setTouring] = useState(false);
+  const [online, setOnline] = useState(true);
+  useEffect(() => { const f = (e) => setOnline(e.detail); window.addEventListener("paysec-online", f); return () => window.removeEventListener("paysec-online", f); }, []);
+  useEffect(() => { if (online) return; const t = setInterval(() => api("/health").catch(() => {}), 3000); return () => clearInterval(t); }, [online]);
 
   const [visit, setVisit] = useState(0);  // choosing a page in the menu always opens it fresh, even the one you are on
   const go = useCallback((p, prm = "") => { setPage(p); setParam(String(prm)); location.hash = prm ? `${p}/${prm}` : p; window.scrollTo(0, 0); }, []);
@@ -77,15 +84,17 @@ export default function App() {
 
   const switchTo = async (username, quiet) => { const u = await api("/auth/demo-switch", { method: "POST", body: { username } }); setMe(u); if (!quiet) say("Switched person"); return u; };
   const logout = async () => { await api("/auth/logout", { method: "POST" }); setMe(null); };
+  const known = NAV.some(([k]) => k === page);
+  const shownPage = known && canSee(me, page) ? page : canSee(me, "dashboard") ? "dashboard" : "apps";  // a page this person cannot use opens their first one
   const props = { me, go, param, say, refreshQueue };
-  const P = { dashboard: Dashboard, apps: Applications, scan: NewScan, webtests: WebTests, findings: Findings, queue: Queue, reports: Reports, settings: Settings, audit: Audit }[page] || Dashboard;
+  const P = { dashboard: Dashboard, apps: Applications, scan: NewScan, webtests: WebTests, findings: Findings, queue: Queue, reports: Reports, settings: Settings, audit: Audit }[shownPage];
 
   return (
     <div className="shell">
       <aside className="side">
         <div className="logo"><Shield /><div><b>PaySec Review</b><small>by SP Sankar</small></div></div>
-        {NAV.map(([k, label]) => (
-          <button key={k} className={"nav" + (page === k ? " on" : "")} onClick={() => { go(k); setVisit((v) => v + 1); }}>
+        {NAV.filter(([k]) => canSee(me, k)).map(([k, label]) => (
+          <button key={k} className={"nav" + (shownPage === k ? " on" : "")} onClick={() => { go(k); setVisit((v) => v + 1); }}>
             {label}{k === "queue" && queueCount > 0 && <span className="count">{queueCount}</span>}
           </button>
         ))}
@@ -93,7 +102,7 @@ export default function App() {
       </aside>
       <div className="main">
         <div className="top">
-          <h1>{NAV.find(([k]) => k === page)?.[1] || "Dashboard"}</h1>
+          <h1>{NAV.find(([k]) => k === shownPage)[1]}</h1>
           <div className="sp" />
           {cfg.demo && <button className="btn gold sm" onClick={() => setTouring(true)} disabled={touring}>▶ Guided tour</button>}
           {cfg.demo && (
@@ -106,7 +115,7 @@ export default function App() {
           <div className="who" data-tour="who"><div className="avatar">{me.name[0]}</div><div><b>{me.name}</b><div className="muted small">{me.roles.map((r) => ROLE_LABEL[r]).join(", ")}</div></div></div>
           <button className="btn ghost sm" onClick={logout}>Sign out</button>
         </div>
-        <div className="page"><P key={page + param + me.id + "-" + visit} {...props} /></div>
+        <div className="page">{!online && <div className="banner red" role="alert"><b>PaySec is not answering.</b> What you see may be old. Check that it is still running. This page comes back by itself.</div>}<P key={shownPage + param + me.id + "-" + visit} {...props} param={shownPage === page ? param : ""} /></div>
       </div>
       {toast && !touring && <div className="toast">{toast}</div>}
       {touring && <Tour go={go} switchTo={(u) => switchTo(u, true)} onClose={() => setTouring(false)} />}

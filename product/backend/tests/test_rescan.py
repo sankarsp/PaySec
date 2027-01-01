@@ -1,4 +1,6 @@
 """Scanning again never loses anyone's work, and never changes an earlier report."""
+import time
+
 from datetime import timedelta
 
 from test_product import TestClient, app, login, wait_scan
@@ -249,3 +251,67 @@ def test_dashboard_numbers_and_their_lists_always_agree(tmp_path):
             assert all(d["severity"][s] == n(f"status=open&severity={s}") for s in d["severity"])
             assert all(sum(a[s] for s in d["severity"]) == n(f"status=open&area={a['area']}") for a in d["areas"])
         assert c.get(f"/api/dashboard?application_id={busy.app}").json()["open"] == 1
+
+
+def test_my_queue_lists_only_what_waits_on_me(tmp_path):
+    with TestClient(app) as c:
+        w = Work(c, "Zed Rescan L", tmp_path / "l")
+        give_dev(w)
+        w.write(a="eval(x)\n")
+        fid = w.rows(w.scan())[0]["id"]
+
+        def waiting():
+            out = []
+            for who in ("sree", "dev", "tiso", "itao", "ciso", "iso"):
+                login(c, who)
+                out += [who] if fid in [x["id"] for x in c.get("/api/queue").json()] else []
+            return out
+        order = [["sree"]]
+        assert waiting() == ["sree"]
+        for step in (*CONFIRM, *CLOSE):
+            w.do(fid, step)
+            order.append(waiting())
+        assert order == [["sree"], ["tiso"], ["dev"], ["sree"], ["tiso"], ["itao"], ["ciso"], []]
+
+
+def test_nothing_is_created_for_a_wrong_name_file_or_folder(tmp_path):
+    import io
+    import zipfile
+    with TestClient(app) as c:
+        login(c, "sree")
+        names = lambda: [a["name"] for a in c.get("/api/applications").json()]
+        scans = lambda: len(c.get("/api/scans").json())
+        before = names(), scans()
+        ok = {"authorised_by": "SP Sankar", "authorisation_ref": "T-1", "confirm_authorised": True}
+        (tmp_path / "empty").mkdir()
+        assert "empty" in c.post("/api/scans", json={"kind": "path", "target": str(tmp_path / "empty"), **ok}).json()["detail"]
+        nothing = io.BytesIO()
+        zipfile.ZipFile(nothing, "w").close()
+        for data, says in ((b"not a zip", "not a working .zip"), (nothing.getvalue(), "empty")):
+            r = c.post("/api/scans/upload", data={**ok, "confirm_authorised": "true"}, files={"file": ("code.zip", data)})
+            assert r.status_code == 400 and says in r.json()["detail"]
+        assert c.post("/api/applications", json={"name": "   "}).status_code == 400
+        assert (names(), scans()) == before
+        assert c.post("/api/applications", json={"name": " Zed  Rescan M "}).json()["name"] == "Zed Rescan M"
+        assert "already" in c.post("/api/applications", json={"name": "zed rescan m"}).json()["detail"]
+
+
+def test_a_scan_that_read_nothing_or_was_cut_off_is_never_shown_as_clean(tmp_path):
+    from paysec import db as D, runner
+    with TestClient(app) as c:
+        w = Work(c, "Zed Rescan N", tmp_path / "n")
+        (w.folder / "photo.jpg").write_bytes(b"\xff\xd8\xff")
+        r = c.post("/api/scans", json={**AUTH, "application_id": w.app, "kind": "path", "target": str(w.folder)}).json()
+        for _ in range(60):
+            r = c.get(f"/api/scans/{r['id']}").json()
+            if r["status"] in ("done", "failed"):
+                break
+            time.sleep(0.5)
+        assert r["status"] == "failed" and "nothing was checked" in r["error"]
+        db = D.SessionLocal()
+        x = D.Scan(application_id=w.app, kind="path", target="x", checks=["code"], authorised_by="SP", authorisation_ref="T", authorisation_scope="", started_by=1, status="running")
+        db.add(x)
+        db.commit()
+        runner.stop_lost_scans(db)
+        assert x.status == "failed" and "stopped while" in x.error
+        db.close()

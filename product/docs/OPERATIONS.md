@@ -78,6 +78,19 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.5.6 to 1.5.7
+
+No database change. Found by using the product as each of the nine people.
+
+- **Menu:** shows only the pages a person can use. An administrator no longer sees empty review pages.
+- **My queue:** lists only what waits on you. It used to keep items that were with someone else.
+- **New scan:** a second click does not start a second scan, and a scan you left running can be watched again. A missing repository, an empty folder or a broken zip is refused before anything is created. A scan that could read nothing now fails; it used to look clean.
+- **If PaySec stops:** the screens say so and come back by themselves. In laptop mode, a scan that was cut off is marked as failed.
+- **Two people on one finding:** the second is told that someone else has just acted.
+- **Application names:** blank names and names already in use are refused.
+- **Findings:** refresh and Back keep your filters, and Esc closes a finding.
+- **Settings** opens quickly, and every page fits a phone.
+
 ## Upgrading from 1.5.5 to 1.5.6
 
 No database change. The Dashboard numbers and the lists they open now always match. **Findings** opens on the newest scan of every application, and you can still choose one application or one scan.

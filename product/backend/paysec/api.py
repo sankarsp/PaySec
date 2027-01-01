@@ -7,6 +7,8 @@ import json
 import os
 import re
 import secrets
+import zipfile
+import shutil
 import threading
 import time
 from collections import Counter, defaultdict
@@ -29,7 +31,7 @@ from .engine import ALL_CHECKS, to_sarif
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.5.6"
+VERSION = "1.5.7"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -127,8 +129,10 @@ def startup():
         if a.tier != (t := triage.label(a.triage)):
             a.tier = t
     db.commit()
+    runner.stop_lost_scans(db)
     db.close()
     runner.poll_sandbox()
+    threading.Thread(target=external.available, daemon=True).start()  # so Settings opens at once
     runner.trivy_db_updater()
     threading.Thread(target=_forget_ips_daily, daemon=True).start()
 
@@ -299,12 +303,18 @@ def list_apps(u=Depends(current_user), db=Depends(get_db)):
 
 @app.post("/api/applications")
 def create_app(body: AppIn, u=Depends(require("pentester", "tiso", "itao")), db=Depends(get_db)):
+    name = " ".join(body.name.split())
+    if not name:
+        raise HTTPException(400, "Give the application a name")
+    seen = auth.visible_apps(db, u)  # only names this person can already see, so it gives nothing away
+    if any(x.name.lower() == name.lower() for x in db.query(D.Application) if seen is None or x.id in seen):
+        raise HTTPException(400, f"There is already an application called {name}. Use that one, or choose another name.")
     answers = triage.clean(body.triage) if body.triage else {}
-    a = D.Application(name=body.name, description=body.description, business_owner=body.business_owner, triage=answers, tier=triage.label(answers))
+    a = D.Application(name=name, description=body.description, business_owner=body.business_owner, triage=answers, tier=triage.label(answers))
     db.add(a)
     db.flush()
     db.add(D.AppAccess(application_id=a.id, user_id=u.id, given_by=u.username))
-    D.audit(db, u.username, "application_created", body.name)
+    D.audit(db, u.username, "application_created", name)
     db.commit()
     return app_out(db, a)
 
@@ -443,6 +453,10 @@ def _new_scan(db, u, body: ScanIn, target: str):
 @app.post("/api/scans")
 def create_scan(body: ScanIn, u=Depends(require("pentester")), db=Depends(get_db)):
     body.target = (body.target or "").strip()
+    if not body.confirm_authorised:  # before any address is contacted
+        raise HTTPException(400, "Written authorisation from the system owner is required before scanning.")
+    if body.application_id:
+        auth.check_app(db, u, body.application_id)
     if body.kind == "path":
         try:
             target = runner.check_path_allowed(body.target)
@@ -464,7 +478,7 @@ def create_scan(body: ScanIn, u=Depends(require("pentester")), db=Depends(get_db
         target = body.target
     elif body.kind == "git":
         try:
-            runner.check_git_url(body.target)
+            runner.check_git_repo(body.target)
         except ValueError as e:
             raise HTTPException(400, str(e))
         target = body.target
@@ -485,23 +499,37 @@ async def upload_scan(application_id: int = Form(0), authorised_by: str = Form(.
         raise HTTPException(400, "Upload the code as a .zip file")
     body = ScanIn(application_id=application_id, kind="upload", authorised_by=authorised_by, authorisation_ref=authorisation_ref,
                   confirm_authorised=confirm_authorised, checks=checks.split(","))
-    s = _new_scan(db, u, body, file.filename)
-    up = Path(D.DATA_DIR, "uploads", str(s.id))
+    if not confirm_authorised:
+        raise HTTPException(400, "Written authorisation from the system owner is required before scanning.")
+    if application_id:
+        auth.check_app(db, u, application_id)  # before the file is opened
+    up = Path(D.DATA_DIR, "uploads", "in-" + secrets.token_hex(8))  # checked before an application or scan is created
     up.mkdir(parents=True, exist_ok=True)
     zp, size = up / "upload.zip", 0
-    with open(zp, "wb") as out:
-        while chunk := await file.read(1 << 20):
-            size += len(chunk)
-            if size > runner.MAX_UPLOAD:
-                raise HTTPException(413, "Upload too large")
-            out.write(chunk)
     try:
-        runner.safe_extract(str(zp), str(up / runner.folder_name(s.target)))
-    except Exception as e:
-        s.status, s.error = "failed", str(e)
-        db.commit()
-        raise HTTPException(400, str(e))
+        with open(zp, "wb") as out:
+            while chunk := await file.read(1 << 20):
+                size += len(chunk)
+                if size > runner.MAX_UPLOAD:
+                    raise HTTPException(413, "Upload too large")
+                out.write(chunk)
+        dest = up / runner.folder_name(file.filename)
+        try:
+            runner.safe_extract(str(zp), str(dest))
+        except zipfile.BadZipFile:
+            raise HTTPException(400, "This is not a working .zip file. Make the zip again and retry.")
+        except Exception as e:
+            raise HTTPException(400, str(e))
+        if not any(names for _, _, names in os.walk(dest)):
+            raise HTTPException(400, "This .zip file is empty.")
+        s = _new_scan(db, u, body, file.filename)
+    except Exception:
+        shutil.rmtree(up, ignore_errors=True)
+        raise
     zp.unlink()
+    final = Path(D.DATA_DIR, "uploads", str(s.id))
+    shutil.rmtree(final, ignore_errors=True)
+    up.rename(final)
     runner.start(s.id)
     return scan_out(s)
 
@@ -870,7 +898,7 @@ def ticket(fid: int, body: dict, u=Depends(require("pentester", "tiso", "dev")),
 
 @app.get("/api/queue")
 def my_queue(u=Depends(current_user), db=Depends(get_db)):
-    wanted = {st for a, (frm, role, _, _) in workflow.ACTIONS.items() if role in u.roles for st in frm} - {"dismissed", "risk_accepted"}
+    wanted = {st for a, (frm, role, _, _) in workflow.ACTIONS.items() if role in u.roles and a not in workflow.OPTIONAL for st in frm} - {"dismissed", "risk_accepted"}
     if not wanted:
         return []
     seen = auth.visible_apps(db, u)
@@ -934,6 +962,7 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
         "sla": {"overdue": sum(c["state"] == "overdue" for _, c in clocks), "due_soon": sum(c["state"] == "due_soon" for _, c in clocks),
                 "overdue_by_severity": {s: sum(f.severity == s and c["state"] == "overdue" for f, c in clocks) for s in report.SEVS},
                 "fixed_on_time": sum(judged), "fixed_total": len(judged), "risk_accepted": status.get("risk_accepted", 0)},
+        "running": [{"id": s.id, "application": s.application.name} for s in db.query(D.Scan).filter(D.Scan.status.notin_(("done", "failed")), D.Scan.application_id.in_([a.id for a in apps]))],
         "applications": len(apps), "latest_scans": [{**scan_out(s), "open": app_out(db, s.application)["open"]} for s in latest], "licence": lic,
     }
 
