@@ -176,9 +176,18 @@ function ImportResult({ r }) {
     <p className="muted">These results cover only what {ENGINE_NAME[r.tool]} was told to check, from the place it ran. The file itself is not kept.</p></div>);
 }
 
+/* The name a scan gets by itself. The server decides; this only shows it beforehand. */
+const nameFrom = (kind, target, file) => ({
+  sample: "SamplePay",
+  git: target.trim().replace(/\/+$/, "").replace(/\.git$/i, "").split("/").slice(3).pop(),
+  url: (target.match(/^https?:\/\/([^/:?#]+)/i) || ["", ""])[1].replace(/^www\./i, ""),
+  upload: file?.name.replace(/\.zip$/i, ""),
+  path: target.trim().replace(/[\\/]+$/, "").split(/[\\/]/).pop(),
+}[kind] || "");
+
 /* ------------------------------ New scan ------------------------------ */
 export function NewScan({ me, go, param, say }) {
-  const [apps] = useLoad(() => api("/applications"));
+  const [apps, reloadApps] = useLoad(() => api("/applications"));
   const [settings] = useLoad(() => api("/settings"));
   const [kind, setKind] = useState("sample");
   const [appId, setAppId] = useState(param || "");
@@ -188,7 +197,6 @@ export function NewScan({ me, go, param, say }) {
   const [auth, setAuth] = useState({ authorised_by: "", authorisation_ref: "", authorisation_scope: "", confirm_authorised: false });
   const [scan, setScan] = useState(null);
   const [err, setErr] = useState("");
-  useEffect(() => { if (apps && !appId && apps[0]) setAppId(String(apps[0].id)); }, [apps]); // eslint-disable-line
   useEffect(() => {
     if (!scan || ["done", "failed"].includes(scan.status)) return;
     const t = setTimeout(() => api("/scans/" + scan.id).then(setScan), 900);
@@ -207,10 +215,10 @@ export function NewScan({ me, go, param, say }) {
         s = await api("/network-import", { method: "POST", body: fd });
       } else if (kind === "upload") {
         const fd = new FormData();
-        fd.append("application_id", appId); fd.append("authorised_by", auth.authorised_by); fd.append("authorisation_ref", auth.authorisation_ref);
+        fd.append("application_id", appId || 0); fd.append("authorised_by", auth.authorised_by); fd.append("authorisation_ref", auth.authorisation_ref);
         fd.append("confirm_authorised", auth.confirm_authorised); fd.append("checks", checks.join(",")); fd.append("file", file);
         s = await api("/scans/upload", { method: "POST", body: fd });
-      } else s = await api("/scans", { method: "POST", body: { application_id: Number(appId), kind, target, checks, ...auth } });
+      } else s = await api("/scans", { method: "POST", body: { application_id: Number(appId) || null, kind, target, checks, ...auth } });
       setScan(s);
     } catch (e) { setErr(e.message); }
   };
@@ -225,15 +233,16 @@ export function NewScan({ me, go, param, say }) {
         <EngineLine engines={scan.summary.engines} />
         <div className="grid g4" style={{ margin: "12px 0" }}>{SEVS.map((s) => <div key={s} className="card kpi" style={{ borderTop: `3px solid ${SEV_COL[s]}` }}><b>{c[s]}</b><span>{s}</span></div>)}</div>
         <div className="row"><button className="btn gold" onClick={() => go("findings", "scan_id=" + scan.id)}>Review findings</button>
-          <button className="btn ghost" onClick={() => go("dashboard")}>Dashboard</button><button className="btn ghost" onClick={() => setScan(null)}>New scan</button></div></>)}
+          <button className="btn ghost" onClick={() => go("dashboard")}>Dashboard</button><button className="btn ghost" onClick={() => { setScan(null); reloadApps(); }}>New scan</button></div></>)}
     </div>);
   }
-  const ok = appId && auth.authorised_by.length > 2 && auth.authorisation_ref.length > 1 && auth.confirm_authorised && checks.length &&
+  const ok = (appId || kind !== "network") && auth.authorised_by.length > 2 && auth.authorisation_ref.length > 1 && auth.confirm_authorised && checks.length &&
     (kind === "sample" || (["upload", "network"].includes(kind) ? file : target));
   return (<div className="grid g2" style={{ alignItems: "start" }}>
     <div className="card">
       <h3>1. What to scan</h3>
-      <label>Application</label><select value={appId} onChange={(e) => setAppId(e.target.value)}>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+      <label htmlFor="scan-app">Application (the title of the report)</label><select id="scan-app" value={appId} onChange={(e) => setAppId(e.target.value)}>
+        <option value="">{kind === "network" ? "Choose an application…" : `Named after what you scan${nameFrom(kind, target, file) ? ": " + nameFrom(kind, target, file) : ""}`}</option>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
       <div className="tabs" style={{ marginTop: 14 }}>{[["sample", "Sample app"], ["path", "Drive or folder"], ["git", "Git repository"], ["upload", "Upload code (.zip)"], ["url", "Live URL / API"], ["network", "Network results"]].map(([k, l]) =>
         <button key={k} className={"tab" + (kind === k ? " on" : "")} onClick={() => { setKind(k); setFile(null); setErr(""); }}>{l}</button>)}</div>
       {kind === "sample" && <p className="muted">SamplePay is a deliberately vulnerable estate (payments API, mobile wallet, website) built into the product. Safe to scan anywhere.</p>}
