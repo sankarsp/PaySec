@@ -78,6 +78,16 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.6.0 to 1.6.1
+
+No database change. The **Web & API tests** page fills itself in after each scan.
+
+- **Scan found 3** or **Scanned, nothing found:** a check ran and read this kind of code, or the live website.
+- **Not scanned yet:** a check exists but has not run. The line says which scan to run.
+- **Needs a person:** PaySec has no check for it, or none for the language the application is written in.
+
+Results recorded by a person stay as they were, and are always shown apart from scan results. Both reports use the same words. **Scan each application once after upgrading:** older scans did not note which languages they read, so their lines say "Not scanned yet" unless something was found.
+
 ## Upgrading from 1.5.7 to 1.6.0
 
 No database change. The Dashboard shows Medium and Low next to Critical and High, so the four add up to **All open**.

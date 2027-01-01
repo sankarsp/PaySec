@@ -385,8 +385,9 @@ export function Findings({ me, param, say, refreshQueue }) {
   </>);
 }
 
-/* The 31 web and API attack types, tested by hand and recorded one by one. */
-const WT = { todo: ["Not tested", ""], pass: ["No issue", "ok"], issue: ["Issue found", "bad"], na: ["Does not apply", ""] };
+/* The 31 web and API attack types. The scans fill in the ones they can check; a Security tester adds the rest. */
+const WT = { found: ["Scan found a problem", "bad"], clear: ["Scanned, nothing open", "ok"], waiting: ["Not scanned yet", ""], person: ["Needs a person", "hand"], pass: ["No issue", "ok"], issue: ["Issue found", "bad"], na: ["Does not apply", ""] };
+const wtState = (r) => (r.status === "todo" ? r.scan.state : r.status);
 export function WebTests({ me, say, refreshQueue, param }) {
   const [apps] = useLoad(() => api("/applications"));
   const [appId, setApp] = useState(parseParam(param).app || "");
@@ -404,29 +405,29 @@ export function WebTests({ me, say, refreshQueue, param }) {
   if (!apps.length) return <div className="card">You have not been given an application yet.</div>;
   if (!rows) return <Loading />;
   const can = me.roles.includes("pentester");
-  const n = (s) => rows.filter((r) => r.status === s).length;
-  const done = rows.length - n("todo");
+  const n = (...s) => rows.filter((r) => s.includes(wtState(r))).length;
+  const byHand = n("pass", "issue", "na"), byScan = n("found", "clear");
+  const pct = (x) => (100 * x) / rows.length + "%";
   const save = async () => { setErr(""); try { setRows(await api(`/applications/${id}/web-tests/${edit.key}`, { method: "PUT", body: { status: edit.status, note: edit.note, ...auth } })); setEdit(null); say("Result saved"); } catch (e) { setErr(e.message); } };
-  const shown = rows.filter((r) => !only || r.status === only);
+  const shown = rows.filter((r) => !only || wtState(r) === only);
   return (<>
     {issue && <AddFinding preset={{ application_id: id, area: issue.key === "authentication" ? "2FA" : "DAST & API", title: issue.name + ": ", topic: issue.key, ...auth }} onClose={() => setIssue(null)} onAdded={(f) => { setIssue(null); load(); refreshQueue(); say(`Finding #${f.id} sent to the TISO`); }} />}
     <div className="card" style={{ marginBottom: 14 }}>
       <div className="grid g3"><div><label htmlFor="wt-app">Application</label><select id="wt-app" value={id} onChange={(e) => setAppId(e.target.value)}>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
         {can && <><div><label htmlFor="wt-by">Testing authorised by</label><input id="wt-by" value={auth.authorised_by} onChange={(e) => setAuth({ ...auth, authorised_by: e.target.value })} placeholder="Name, title" /></div>
           <div><label htmlFor="wt-ref">Authorisation reference</label><input id="wt-ref" value={auth.authorisation_ref} onChange={(e) => setAuth({ ...auth, authorisation_ref: e.target.value })} placeholder="Change, ticket or email" /></div></>}</div>
-      {done === 0 && <p style={{ margin: "14px 0 0" }}><b>Nothing is recorded yet.</b> A scan never fills this page in. {can ? "Try an attack yourself, then press the result next to it." : "A Security tester tries each attack and records the result here."}</p>}
-      <p style={{ margin: "14px 0 6px" }}><b>{done} of {rows.length} done.</b> <span className="muted">{n("pass")} no issue · {n("issue")} with an issue · {n("na")} do not apply</span></p>
-      <div className="wt-bar" role="img" aria-label={`${done} of ${rows.length} done`}><i style={{ width: (100 * done) / rows.length + "%" }} /></div>
-      <p className="muted small">Test by hand, on a test system, and only with permission. Some tests show what the scans already found, as a place to start. That never counts as done: a result here means a person tried it.</p>
-      <select aria-label="Show" style={{ width: 220 }} value={only} onChange={(e) => setOnly(e.target.value)}><option value="">Show all</option>{Object.entries(WT).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</select></div>
+      <p style={{ margin: "14px 0 6px" }}><b>{byScan} checked by the scans.</b> <b>{byHand} checked by a person.</b> <span className="muted">{n("person")} need a person{n("waiting") ? ` · ${n("waiting")} not scanned yet` : ""}</span></p>
+      <div className="wt-bar" role="img" aria-label={`Of ${rows.length}: ${byHand} checked by a person, ${byScan} by the scans`}><i style={{ width: pct(byHand) }} /><i className="scan" style={{ width: pct(byScan) }} /></div>
+      <p className="muted small">This page fills itself in after each scan. A scan reads the code and one page of the website. It does not attack the running application, so "nothing found" is not proof. {can ? "Where it says Needs a person, try the attack on a test system, with permission, and press the result. You can add your own result to any line." : "A Security tester can add a result to any line."}</p>
+      <select aria-label="Show" style={{ width: 220 }} value={only} onChange={(e) => setOnly(e.target.value)}><option value="">Show all</option>{Object.entries(WT).filter(([k]) => n(k) || k === only).map(([k, v]) => <option key={k} value={k}>{v[0]} ({n(k)})</option>)}</select></div>
     {["Server side", "Browser side", "Advanced"].map((g) => { const list = shown.filter((r) => r.group === g); return list.length ? (<div className="card" key={g} style={{ marginBottom: 14 }}><h3>{g} <span className="muted small">{list.length}</span></h3><table className="wt"><tbody>
-      {list.map((r) => (<tr key={r.key}><td><b>{r.name}</b>{r.scanned && <span className="pill small" style={{ marginLeft: 8 }}>also scanned</span>}<div className="muted small">{r.try}</div>
-        {r.found > 0 ? <details className="small wt-found"><summary><b>The scans found {r.found} here.</b> {r.status === "todo" ? "Not tested by hand yet" : "See them"}</summary><ul>{r.found_first.map((f) => <li key={f.id}><a href={`#findings/scan_id=${f.scan_id}&id=${f.id}`}>{f.title}</a> <span className="mono muted">{f.file}{f.line ? ":" + f.line : ""}</span></li>)}{r.found > 5 && <li className="muted">and {r.found - 5} more on the Findings page</li>}</ul></details>
-          : r.scan_done && <div className="muted small">The last code scan found nothing here. That is not proof, so still test it.</div>}
+      {list.map((r) => (<tr key={r.key}><td><b>{r.name}</b><div className="muted small">{r.try}</div>
+        {r.found > 0 ? <details className="small wt-found"><summary><b>{r.status === "todo" ? "See what the scan found" : `The scans also have ${r.found} open here`}</b></summary><ul>{r.found_first.map((f) => <li key={f.id}><a href={`#findings/scan_id=${f.scan_id}&id=${f.id}`}>{f.title}</a> <span className="mono muted">{f.file}{f.line ? ":" + f.line : ""}</span></li>)}{r.found > 5 && <li className="muted">and {r.found - 5} more on the Findings page</li>}</ul></details>
+          : r.scan.why && <div className="muted small">{r.status === "todo" ? "" : `Scan: ${r.scan.label.toLowerCase()}. `}{r.scan.why}</div>}
         {edit?.key === r.key ? (<div style={{ marginTop: 8 }}><label htmlFor="wt-note">{edit.status === "na" ? "Why it does not apply" : "What you tried, and what happened"}</label><textarea id="wt-note" rows="2" value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} />{err && <div className="err">{err}</div>}
           <div className="row" style={{ marginTop: 8 }}><button className="btn sm" onClick={save}>Save result</button><button className="btn sm ghost" onClick={() => setEdit(null)}>Cancel</button></div></div>)
           : r.note && <div className="small" style={{ marginTop: 4 }}>{r.note} <span className="muted">· {r.tester}, {fmt(r.at)}</span></div>}</td>
-        <td className="wt-s"><span className={"wt-r " + WT[r.status][1]}>{WT[r.status][0]}</span></td>
+        <td className="wt-s"><span className={"wt-r " + WT[wtState(r)][1]}>{r.status === "todo" ? r.scan.label : WT[r.status][0]}</span>{wtState(r) !== "person" && wtState(r) !== "waiting" && <div className="muted small">{r.status === "todo" ? "by scan" : "by a person"}</div>}</td>
         <td className="wt-b">{can && edit?.key !== r.key && <><button className="btn sm ghost" onClick={() => { setErr(""); setEdit({ key: r.key, status: "pass", note: r.status === "pass" ? r.note : "" }); }}>No issue</button><button className="btn sm ghost" onClick={() => setIssue(r)}>Issue found</button><button className="btn sm ghost" onClick={() => { setErr(""); setEdit({ key: r.key, status: "na", note: r.status === "na" ? r.note : "" }); }}>Does not apply</button></>}</td></tr>))}
     </tbody></table></div>) : null; })}
   </>);

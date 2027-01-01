@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import webtests
 from .scanners import base, external, hiding, lookalike, rules, sca
 from .scanners.base import Finding, SEV_WEIGHT
 
@@ -35,6 +36,7 @@ class ProjectResult:
     findings: list[Finding] = field(default_factory=list)
     components: list[dict] = field(default_factory=list)
     files_scanned: int = 0
+    langs: list[str] = field(default_factory=list)
     engines: dict = field(default_factory=dict)
 
     @property
@@ -93,7 +95,7 @@ def discover_projects(root: Path, max_depth: int = 3) -> list[tuple[str, Path, l
 
 def scan_project(name: str, path: Path, types: list[str], checks: list[str]) -> ProjectResult:
     files = list(base.walk_files(path))
-    pr = ProjectResult(name, str(path), types, files_scanned=len(files))
+    pr = ProjectResult(name, str(path), types, files_scanned=len(files), langs=webtests.languages(f.name for f in files))
     for key in checks:
         if key in CHECKS:
             pr.findings += base.run_rules(CHECKS[key][1], path, name, files)
