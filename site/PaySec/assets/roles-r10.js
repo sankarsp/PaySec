@@ -11,7 +11,7 @@
   + '<div id="s-roles" class="secnum"><span class="n">6</span><h2>Roles &amp; sign-off</h2></div>'
   + '<p class="lead">The same report, seen by each role. Six people share the sign-off, no one can sign two steps of the same finding, and the CISO does the final audit of every critical and high. Names below are fictional.</p>'
   + '<div class="rl-grid">'
-  +  '<div class="rl-card">'+PT+'<b>41</b><span>found and validated · 28 re-tested and passed</span></div>'
+  +  '<div class="rl-card">'+PT+'<b>47</b><span>found and validated · 28 re-tested and passed</span></div>'
   +  '<div class="rl-card">'+DEV+'<b>28</b><span>fixes submitted · 13 scheduled within 30 working days</span></div>'
   +  '<div class="rl-card">'+TISO+'<b>28</b><span>fixes approved · 1 risk acceptance raised</span></div>'
   +  '<div class="rl-card">'+ITAO+'<b>28</b><span>final sign-offs · go-live approved</span></div>'
