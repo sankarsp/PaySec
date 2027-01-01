@@ -29,7 +29,7 @@ from .engine import ALL_CHECKS, to_sarif
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.5.5"
+VERSION = "1.5.6"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -272,6 +272,13 @@ def with_manual(db, s: D.Scan) -> list[int]:
         return [s.id]
     side = [db.query(D.Scan).filter_by(application_id=s.application_id, kind=k, status="done").order_by(D.Scan.id.desc()).first() for k in SIDE if k != s.kind]
     return [s.id] + [x.id for x in side if x]
+
+
+def current_scans(db, u, application_id: int | None = None) -> list[D.Scan]:
+    """The newest finished scan of each application this person may see. The Dashboard and the Findings page both use it, so they always agree."""
+    seen = auth.visible_apps(db, u)
+    apps = [a for a in db.query(D.Application) if (seen is None or a.id in seen) and application_id in (None, 0, a.id)]
+    return [s for a in apps if (s := latest_scan(db, a.id))]
 
 
 def app_out(db, a: D.Application):
@@ -620,13 +627,15 @@ def finding_out(f: D.Finding, u: D.User | None = None, full=False):
 
 @app.get("/api/findings")
 def list_findings(scan_id: int | None = None, application_id: int | None = None, status: str | None = None, severity: str | None = None,
-                  area: str | None = None, q: str | None = None, u=Depends(current_user), db=Depends(get_db)):
+                  area: str | None = None, q: str | None = None, current: bool = False, u=Depends(current_user), db=Depends(get_db)):
     qq = db.query(D.Finding).options(selectinload(D.Finding.events))
     if (seen := auth.visible_apps(db, u)) is not None:
         qq = qq.filter(D.Finding.application_id.in_(seen))
     if scan_id:
         s = db.get(D.Scan, scan_id)
         qq = qq.filter(D.Finding.scan_id.in_(with_manual(db, s) if s else [scan_id]))
+    if current:
+        qq = qq.filter(D.Finding.scan_id.in_([i for s in current_scans(db, u, application_id) for i in with_manual(db, s)]))
     if application_id:
         qq = qq.filter_by(application_id=application_id)
     if status == "open":
@@ -894,11 +903,7 @@ def dashboard(application_id: int | None = None, u=Depends(current_user), db=Dep
         auth.check_app(db, u, application_id)
     seen = auth.visible_apps(db, u)
     apps = [a for a in db.query(D.Application) if (seen is None or a.id in seen) and application_id in (None, 0, a.id)]
-    latest = []
-    for a in apps:
-        s = latest_scan(db, a.id)
-        if s:
-            latest.append(s)
+    latest = current_scans(db, u, application_id)
     ids = [i for s in latest for i in with_manual(db, s)]
     fs = db.query(D.Finding).options(selectinload(D.Finding.events)).filter(D.Finding.scan_id.in_(ids)).all() if ids else []
     clocks = [(f, c) for f in fs if (c := sla.clock(f))]

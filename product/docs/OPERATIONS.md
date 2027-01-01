@@ -78,6 +78,10 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.5.5 to 1.5.6
+
+No database change. The Dashboard numbers and the lists they open now always match. **Findings** opens on the newest scan of every application, and you can still choose one application or one scan.
+
 ## Upgrading from 1.5.4 to 1.5.5
 
 No database change. **Scanning an application again no longer starts the sign-off over.** A finding someone has worked on keeps its number, status, deadline, comments and ticket:

@@ -83,3 +83,4 @@ textarea{min-height:70px}label{display:block;font-size:12.5px;font-weight:600;ma
 .trres{position:sticky;top:76px;border:1px solid #e3e8f0;border-top:4px solid;border-radius:10px;padding:14px 16px;background:#fff}.trres h3{margin:10px 0 4px}.trscore b{font-size:34px}.trbar{height:8px;border-radius:8px;background:#edf0f4;overflow:hidden;margin-top:6px}.trbar i{display:block;height:100%}
 @media(max-width:900px){.triage{grid-template-columns:1fr}.trres{position:static}}
 .kpi{background:#f3f6fa;border-top:3px solid var(--navy2)}
+button.kpi{font:inherit;color:inherit;text-align:left;cursor:pointer}button.kpi:hover{background:#eaf0f7}
