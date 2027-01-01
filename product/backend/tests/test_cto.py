@@ -67,3 +67,12 @@ def test_cto_report_escapes_what_people_type(tmp_path):
         w.write(a="ok = 1\n")
         w.scan()
         assert "<script>alert" not in c.get(f"/api/reports/cto?application_id={w.app}").text
+
+
+def test_a_variable_in_a_database_url_is_not_a_password():
+    from paysec.scanners import rules
+    rule = next(r for r in rules.ALL_RULES if r.id == "SEC-009") if hasattr(rules, "ALL_RULES") else next(r for v in vars(rules).values() if isinstance(v, list) for r in v if getattr(r, "id", "") == "SEC-009")
+    hit = lambda t: bool(rule._re.search(t) and not (rule._ex and rule._ex.search(t)))
+    base = "postgres" + "://app:"
+    assert hit(base + "S3cr" + "etX@db/x") and hit(base + "{abc" + "!x@db/x")
+    assert not hit(base + "{password}@db/x") and not hit(base + "{cfg.db_pw}@db/x") and not hit(base + "{weak[2]}@db/x")
