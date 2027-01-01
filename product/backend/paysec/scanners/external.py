@@ -18,6 +18,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -41,6 +42,34 @@ SEV_SEMGREP = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
 OUR_RATING = {"AWS-0104": "medium"}
 SEV_TRIVY = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "UNKNOWN": "low"}
 CRIT_SECRETS = ("aws", "private-key", "stripe", "gcp-service-account", "azure", "square", "paypal", "adyen", "braintree", "github-pat", "gitlab-pat")
+
+
+# Tools installed next to PaySec (in its own .venv) are found even if that folder isn't on the PATH.
+_HERE = str(Path(sys.executable).parent)
+if _HERE not in os.environ.get("PATH", "").split(os.pathsep):
+    os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + _HERE
+
+
+def _rel(path: str) -> str:
+    """A tool's file path in the one form PaySec uses: forward slashes, no leading "./". A name such as .env keeps its dot."""
+    path = path.replace("\\", "/") if os.name == "nt" else path
+    while path.startswith("./"):
+        path = path[2:]
+    return path.lstrip("/")
+
+
+def _second_way_in(root: Path, there: str):
+    """The same files at a path the code can't know in advance. Windows: a copy, because Gitleaks doesn't look inside links there."""
+    if os.name != "nt":
+        os.symlink(root, there, target_is_directory=True)
+        return
+    for p in walk_all(root):
+        to = Path(there) / p.relative_to(root)
+        to.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copyfile(p, to)
+        except OSError:  # locked or no permission
+            continue
 
 
 def _bin(name):
@@ -103,7 +132,7 @@ def semgrep(root: Path, project: str) -> tuple[list[Finding], str]:
         md = res.get("extra", {}).get("metadata", {}) or {}
         m = re.search(r"paysec\.((?:py|js|java|go|php|rb|any)\..+)$", res["check_id"])
         rid = m.group(1) if m else res["check_id"].split(".")[-1]
-        rel, line = res["path"].lstrip("./"), res["start"]["line"]
+        rel, line = _rel(res["path"]), res["start"]["line"]
         sev = md.get("paysec_severity") or SEV_SEMGREP.get(res.get("extra", {}).get("severity", ""), "medium")
         cwe = md.get("cwe", "")
         if isinstance(cwe, list):
@@ -186,7 +215,7 @@ def trivy(root: Path, project: str) -> tuple[list[Finding], str]:
 def parse_trivy(data: dict, root: Path, project: str) -> list[Finding]:
     out = []
     for res in data.get("Results") or []:
-        target = (res.get("Target") or "").lstrip("./")
+        target = _rel(res.get("Target") or "")
         for v in res.get("Vulnerabilities") or []:
             pkg, ver, fixed = v.get("PkgName", ""), v.get("InstalledVersion", ""), v.get("FixedVersion", "")
             vid = v.get("VulnerabilityID", "")
@@ -236,15 +265,17 @@ def gitleaks(root: Path, project: str) -> tuple[list[Finding], str]:
         # Gitleaks always reads a .gitleaksignore in the code. Its entries match on file path, so scan through a
         # link with a random name: nothing written in advance inside the code can match.
         link = os.path.join(tmp, secrets.token_hex(8))
-        os.symlink(root.resolve(), link, target_is_directory=True)
+        _second_way_in(root.resolve(), link)
         prefix = link + os.sep
         r = _run(["gitleaks", "dir", prefix + ".", "--config", config, "--ignore-gitleaks-allow", "--gitleaks-ignore-path", tmp, "--report-format", "json", "--report-path", report, "--redact", "--no-banner",
                   "--exit-code", "0", "--log-level", "error", "--max-target-megabytes", "2"], cwd=tmp)
+        if os.name != "nt":
+            os.unlink(link)  # only the link, never what it points to
         if r.returncode != 0 or not os.path.exists(report):
             return [], f"failed (exit {r.returncode}): {(r.stderr or '').strip()[-200:]}"
-        data = json.load(open(report)) or []
+        data = json.loads(Path(report).read_text(encoding="utf-8")) or []
     for g in data:
-        g["File"] = (g.get("File") or "").removeprefix(prefix)
+        g["File"] = _rel((g.get("File") or "")).split(os.path.basename(link) + "/", 1)[-1]  # everything after the random folder name
     findings = parse_gitleaks(data, root, project)
     return findings, f"ok · {len(findings)} findings"
 
@@ -253,7 +284,7 @@ def parse_gitleaks(data: list, root: Path, project: str) -> list[Finding]:
     out = []
     for g in data:
         rid = g.get("RuleID", "secret")
-        rel = (g.get("File") or "").lstrip("./")
+        rel = _rel(g.get("File") or "")
         line = g.get("StartLine") or 1
         sev = "critical" if any(k in rid.lower() for k in CRIT_SECRETS) else "high"
         snippet = mask(_line_text(root, rel, line) or g.get("Match", ""))

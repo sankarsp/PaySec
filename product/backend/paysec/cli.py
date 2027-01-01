@@ -30,6 +30,9 @@ def _standalone_report(res, path, authorised_by, ref, board=False) -> str:
 
 
 def main(argv=None):
+    if argv is None and os.name == "nt" and not sys.flags.utf8_mode:  # Windows reads files in an old local encoding unless told otherwise
+        import subprocess
+        sys.exit(subprocess.call([sys.executable, "-X", "utf8", "-m", "paysec.cli", *sys.argv[1:]]))
     ap = argparse.ArgumentParser(prog="paysec", description="PaySec Review — payments security review platform")
     sub = ap.add_subparsers(dest="cmd", required=True)
 

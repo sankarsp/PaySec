@@ -6,13 +6,13 @@ Works on Windows 10/11, macOS (Intel or Apple silicon) and Linux. Pick one route
 
 **Needs:** Python 3.10 or newer. Check with `python3 --version` (Mac/Linux) or `py --version` (Windows). If it's missing, install it from python.org (on Windows, tick "Add python.exe to PATH").
 
-- **Windows:** double-click `start-demo.bat`
+- **Windows:** double-click `start-demo.bat`. If Windows shows "Windows protected your PC", that is because the file came from the internet: choose **More info**, then **Run anyway**
 - **Mac / Linux:** open Terminal in the `product` folder and run `./start-demo.sh`
 
 The first run installs PaySec Review into a private `.venv` folder (about a minute, needs internet once). Then it opens http://127.0.0.1:8090. After that it starts in a few seconds and works offline.
 
 - Data is kept in your home folder (`.paysec-demo`). Run the script with `--reset` to start fresh.
-- Port 8090 already taken? On Mac or Linux run `PAYSEC_PORT=9000 ./start-demo.sh`.
+- Port 8090 already taken? On Mac or Linux run `PAYSEC_PORT=9000 ./start-demo.sh`. On Windows, open Command Prompt in the `product` folder and run `set PAYSEC_PORT=9000`, then `start-demo.bat`.
 - Press **Ctrl+C** in the window to stop it.
 - Only this computer can reach it (it listens on 127.0.0.1).
 - You can scan folders on this computer: **New scan → Drive or folder**, e.g. `C:\Projects` or `~/code`.

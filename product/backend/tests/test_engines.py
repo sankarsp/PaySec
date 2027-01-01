@@ -57,6 +57,8 @@ json.dump(json.loads({json.dumps(payload)!r}), open(out, "w"))
 
 @pytest.fixture()
 def fake_tools(monkeypatch, tmp_path):
+    if os.name == "nt":
+        pytest.skip("the stand-in tools are shell scripts")
     bindir = tmp_path / "bin"
     bindir.mkdir()
     _stub(bindir, "trivy", TRIVY_JSON, "--output", "Version: 0.77.0")
@@ -104,6 +106,7 @@ def test_engines_merge_into_scan(fake_tools):
     assert len(aws) == 1 and "gitleaks" in aws[0].extra.get("confirmed_by", [])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in tool is a shell script")
 def test_engine_failure_never_stops_scan(monkeypatch, tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -139,3 +142,15 @@ def test_semgrep_no_false_positive_on_safe_code(tmp_path):
         "router.get('/r/:id', async (req, res) => { const rows = await db.query('SELECT * FROM r WHERE id = $1', [req.params.id]); });\n")
     fs, st = external.semgrep(tmp_path, "safe")
     assert st.startswith("ok") and fs == [], [(f.rule_id, f.line) for f in fs]
+
+
+def test_names_that_start_with_a_dot_keep_it():
+    assert external._rel("./.env") == ".env" and external._rel(".github/workflows/a.yml") == ".github/workflows/a.yml" and external._rel("././a/b.py") == "a/b.py"
+
+
+@pytest.mark.skipif(not shutil.which("gitleaks"), reason="gitleaks not installed")
+def test_gitleaks_real(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.env").write_text("token=ghp_" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5\n")
+    fs, st = external.gitleaks(tmp_path, "p")
+    assert st.startswith("ok") and [f.file for f in fs] == ["sub/a.env"] and (tmp_path / "sub" / "a.env").exists()
