@@ -1,6 +1,6 @@
 [project]
 name = "paysec-review"
-version = "1.5.7"
+version = "1.5.8"
 description = "PaySec Review: payments security review platform by SP Sankar"
 requires-python = ">=3.10"
 dependencies = [

@@ -31,7 +31,7 @@ from .engine import ALL_CHECKS, to_sarif
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.5.7"
+VERSION = "1.5.8"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 

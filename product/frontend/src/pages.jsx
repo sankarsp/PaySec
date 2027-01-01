@@ -67,12 +67,15 @@ export function Dashboard({ go, param, me }) {
   return (<>
     {lic.state !== "active" && <div className={"banner" + (lic.state === "expired" ? " red" : "")}>{lic.message}</div>}
     {pick}
-    <div className="grid g4" style={{ marginBottom: 14 }} data-tour="kpis">
+    <div className="grid g6" style={{ marginBottom: 14 }} data-tour="kpis">
       <button className="card kpi crit" onClick={() => list("status=open&severity=critical")}><b>{d.severity.critical}</b><span>Critical, open</span></button>
       <button className="card kpi high" onClick={() => list("status=open&severity=high")}><b>{d.severity.high}</b><span>High, open</span></button>
-      <button className="card kpi" onClick={() => list("status=open")}><b>{d.open}</b><span>All open{d.not_seen > 0 && `, of which ${d.not_seen} not seen in the newest scan. Re-test and sign them off`}</span></button>
+      <button className="card kpi medium" onClick={() => list("status=open&severity=medium")}><b>{d.severity.medium}</b><span>Medium, open</span></button>
+      <button className="card kpi low" onClick={() => list("status=open&severity=low")}><b>{d.severity.low}</b><span>Low, open</span></button>
+      <button className="card kpi" onClick={() => list("status=open")}><b>{d.open}</b><span>All open, the four added up</span></button>
       <button className="card kpi ok" onClick={() => list("status=closed")}><b>{d.closed}</b><span>Fixed, re-tested and signed off</span></button>
     </div>
+    {d.not_seen > 0 && <p className="muted small" style={{ margin: "-4px 0 14px" }}><b>{d.not_seen} of the {d.open} open {d.not_seen === 1 ? "was" : "were"} not seen in the newest scan.</b> Probably fixed. {d.not_seen === 1 ? "It stays" : "They stay"} open until re-tested and signed off.</p>}
     <div className="card slabar" style={{ marginBottom: 14 }} data-tour="sla">
       <div><h3>Deadlines</h3><div className="sub">Working days, from TISO confirmation to a passed re-test</div></div>
       <button className={"slabox" + (d.sla.overdue ? " bad" : "")} onClick={() => list("status=overdue")}><b>{d.sla.overdue}</b> overdue</button>

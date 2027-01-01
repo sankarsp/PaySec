@@ -78,6 +78,10 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.5.7 to 1.5.8
+
+No database change. The Dashboard shows Medium and Low next to Critical and High, so the four add up to **All open**.
+
 ## Upgrading from 1.5.6 to 1.5.7
 
 No database change. Found by using the product as each of the nine people.
