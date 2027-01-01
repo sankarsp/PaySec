@@ -58,16 +58,24 @@ def safe_extract(zip_path: str, dest: str):
         z.extractall(dest)
 
 
-def clone_repo(url: str, dest: str) -> str:
-    """Shallow-clone a Git repository (HTTPS). Private repos use PAYSEC_GIT_TOKEN, never stored with the scan."""
-    import subprocess
+def check_git_url(url: str) -> None:
+    """Say what is wrong with a repository address before a scan starts."""
     from urllib.parse import urlparse
     u = urlparse(url)
     if u.scheme != "https" or not u.hostname:
-        raise ValueError("Use an https:// Git URL")
+        raise ValueError("Enter the full address of the repository, for example https://github.com/your-name/your-project")
     allowed = [h for h in os.environ.get("PAYSEC_GIT_HOSTS", "github.com,gitlab.com,dev.azure.com,bitbucket.org").split(",") if h]
     if not any(u.hostname == h or u.hostname.endswith("." + h) for h in allowed):
-        raise ValueError(f"Git host not allowed. Allowed: {', '.join(allowed)} (set PAYSEC_GIT_HOSTS)")
+        raise ValueError(f"{u.hostname} is not one of the code sites PaySec can read ({', '.join(allowed)}). To check a website, choose Live URL / API. "
+                         "To scan code kept somewhere else, ask your admin to add the site to PAYSEC_GIT_HOSTS.")
+    if len([x for x in u.path.split("/") if x]) < 2:
+        raise ValueError("That is the code site, not a repository. Enter the full address, for example https://github.com/your-name/your-project")
+
+
+def clone_repo(url: str, dest: str) -> str:
+    """Shallow-clone a Git repository (HTTPS). Private repos use PAYSEC_GIT_TOKEN, never stored with the scan."""
+    import subprocess
+    check_git_url(url)
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     args = ["git", "-c", "core.symlinks=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"]
     tok = os.environ.get("PAYSEC_GIT_TOKEN")
@@ -76,7 +84,10 @@ def clone_repo(url: str, dest: str) -> str:
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     r = subprocess.run(args + ["clone", "--depth", "1", "--no-tags", "--", url, dest], env=env, capture_output=True, text=True, timeout=600)
     if r.returncode != 0:
-        raise ValueError("git clone failed: " + (r.stderr or "").strip().splitlines()[-1][:200] if r.stderr else "git clone failed")
+        why = ((r.stderr or "").strip().splitlines() or ["no reason given"])[-1][:200]
+        if any(x in why for x in ("could not read Username", "Authentication failed", "not found")):
+            raise ValueError("The repository was not found, or it is private. Check the address. For a private one, your admin sets PAYSEC_GIT_TOKEN on the server.")
+        raise ValueError("The code could not be downloaded: " + why)
     return dest
 
 
@@ -176,7 +187,7 @@ def run_scan(scan_id: int):
     except Exception as e:
         db.rollback()
         scan = db.get(D.Scan, scan_id)
-        scan.status, scan.error = "failed", f"{type(e).__name__}: {e}"
+        scan.status, scan.error = "failed", str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"
         db.commit()
         traceback.print_exc()
     finally:

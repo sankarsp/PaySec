@@ -91,6 +91,8 @@ Each earlier scan keeps its own copy, so old reports don't change. The first sca
 
 **Dashboard:** the totals, areas and projects count open findings only, so they go down when something is fixed and signed off. Choose one application, or all of them added together. It refreshes by itself.
 
+**New scan:** a wrong repository address is refused before the scan starts, with what to do instead. If a scan does fail, you can change it and try again, and **New scan** in the menu always opens a fresh form.
+
 **Times:** with the built-in SQLite database, screens showed UTC as if it were local time. They now show your own time, and reports say UTC.
 
 ## Upgrading from 1.5.3 to 1.5.4

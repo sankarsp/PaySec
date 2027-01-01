@@ -197,3 +197,14 @@ def test_dashboard_goes_down_when_things_are_fixed(tmp_path):
         assert (d["open"], d["not_seen"], d["closed"]) == (0, 0, 2) and sum(d["severity"].values()) == 0 and d["projects"] == [] and sum(d["latest_scans"][0]["open"].values()) == 0
         assert {"id": w.app, "name": "Zed Rescan H"} in d["choices"]
         assert d["latest_scans"][0]["finished_at"].endswith(("Z", "+00:00"))  # says which time zone it is
+
+
+def test_wrong_repository_address_is_refused_before_a_scan_starts():
+    with TestClient(app) as c:
+        c.post("/api/auth/demo-switch", json={"username": "sree"})
+        before = len(c.get("/api/scans").json()), len(c.get("/api/applications").json())
+        for target, says in (("https://www.example.com", "choose Live URL / API"), ("https://github.com", "not a repository"), (" https://github.com/someone ", "not a repository"),
+                             ("www.example.com", "full address"), ("", "full address"), ("https://github.com.example.com/a/b", "not one of the code sites")):
+            r = c.post("/api/scans", json={"kind": "git", "target": target, "authorised_by": "SP Sankar", "authorisation_ref": "T-1", "confirm_authorised": True})
+            assert r.status_code == 400 and says in r.json()["detail"], (target, r.text)
+        assert before == (len(c.get("/api/scans").json()), len(c.get("/api/applications").json()))  # nothing left behind

@@ -411,6 +411,7 @@ def _new_scan(db, u, body: ScanIn, target: str):
 
 @app.post("/api/scans")
 def create_scan(body: ScanIn, u=Depends(require("pentester")), db=Depends(get_db)):
+    body.target = (body.target or "").strip()
     if body.kind == "path":
         try:
             target = runner.check_path_allowed(body.target)
@@ -431,8 +432,10 @@ def create_scan(body: ScanIn, u=Depends(require("pentester")), db=Depends(get_db
             raise HTTPException(400, str(e))
         target = body.target
     elif body.kind == "git":
-        if not body.target.startswith("https://"):
-            raise HTTPException(400, "Enter an https:// Git repository URL")
+        try:
+            runner.check_git_url(body.target)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         target = body.target
     elif body.kind == "sample":
         target = "SamplePay (built-in deliberately vulnerable demo estate)"

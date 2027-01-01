@@ -54,6 +54,7 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [touring, setTouring] = useState(false);
 
+  const [visit, setVisit] = useState(0);  // choosing a page in the menu always opens it fresh, even the one you are on
   const go = useCallback((p, prm = "") => { setPage(p); setParam(String(prm)); location.hash = prm ? `${p}/${prm}` : p; window.scrollTo(0, 0); }, []);
   const say = useCallback((t) => { setToast(t); setTimeout(() => setToast(""), 2800); }, []);
 
@@ -84,7 +85,7 @@ export default function App() {
       <aside className="side">
         <div className="logo"><Shield /><div><b>PaySec Review</b><small>by SP Sankar</small></div></div>
         {NAV.map(([k, label]) => (
-          <button key={k} className={"nav" + (page === k ? " on" : "")} onClick={() => go(k)}>
+          <button key={k} className={"nav" + (page === k ? " on" : "")} onClick={() => { go(k); setVisit((v) => v + 1); }}>
             {label}{k === "queue" && queueCount > 0 && <span className="count">{queueCount}</span>}
           </button>
         ))}
@@ -105,7 +106,7 @@ export default function App() {
           <div className="who" data-tour="who"><div className="avatar">{me.name[0]}</div><div><b>{me.name}</b><div className="muted small">{me.roles.map((r) => ROLE_LABEL[r]).join(", ")}</div></div></div>
           <button className="btn ghost sm" onClick={logout}>Sign out</button>
         </div>
-        <div className="page"><P key={page + param + me.id} {...props} /></div>
+        <div className="page"><P key={page + param + me.id + "-" + visit} {...props} /></div>
       </div>
       {toast && !touring && <div className="toast">{toast}</div>}
       {touring && <Tour go={go} switchTo={(u) => switchTo(u, true)} onClose={() => setTouring(false)} />}

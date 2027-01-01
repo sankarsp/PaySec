@@ -215,7 +215,7 @@ export function NewScan({ me, go, param, say }) {
   const [err, setErr] = useState("");
   useEffect(() => {
     if (!scan || ["done", "failed"].includes(scan.status)) return;
-    const t = setTimeout(() => api("/scans/" + scan.id).then(setScan), 900);
+    const t = setTimeout(() => api("/scans/" + scan.id).then(setScan).catch(() => setScan((s) => ({ ...s }))), 900);
     return () => clearTimeout(t);
   }, [scan]);
   if (!me.roles.includes("pentester")) return <div className="card">Only a Security tester can start scans. Switch to a Security tester to continue.</div>;
@@ -242,7 +242,8 @@ export function NewScan({ me, go, param, say }) {
     const c = scan.summary?.counts;
     return (<div className="card" style={{ maxWidth: 720 }}>
       <h3>{scan.kind === "network" ? "Network results" : `Scan #${scan.id}`} · {scan.application}</h3><p className="muted mono">{scan.target}</p>
-      {scan.status === "failed" ? <div className="err">Scan failed: {scan.error}</div> : scan.status !== "done" ? (<>
+      {scan.status === "failed" ? <><div className="err">Scan failed: {scan.error}</div>
+        <button className="btn gold" style={{ marginTop: 14 }} onClick={() => { setScan(null); reloadApps(); }}>Change it and try again</button></> : scan.status !== "done" ? (<>
         <div className="progress"><div /></div><p className="muted">{scan.progress || "Starting…"}</p></>) : (<>
         {scan.summary.last_import ? <ImportResult r={scan.summary.last_import} /> : scan.summary.coverage ? <Coverage c={scan.summary.coverage} /> : <p className="ok"><b>Finished.</b> {scan.summary.projects.length} projects, {scan.summary.projects.reduce((a, p) => a + p.files, 0)} files in {scan.summary.seconds}s.
           {scan.summary.suppressed?.length > 0 && ` ${scan.summary.suppressed.length} known false positives suppressed (code unchanged).`}</p>}
