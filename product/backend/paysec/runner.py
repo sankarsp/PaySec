@@ -33,6 +33,8 @@ def check_path_allowed(path: str):
         raise ValueError("Uploaded code can't be scanned by folder. Upload it to its own application instead.")
     if not os.path.isdir(real):
         raise ValueError(f"Folder not found on the server: {path}")
+    if not any(names for _, _, names in os.walk(real)):
+        raise ValueError(f"This folder is empty: {path}")
     return real
 
 
@@ -72,22 +74,36 @@ def check_git_url(url: str) -> None:
         raise ValueError("That is the code site, not a repository. Enter the full address, for example https://github.com/your-name/your-project")
 
 
-def clone_repo(url: str, dest: str) -> str:
-    """Shallow-clone a Git repository (HTTPS). Private repos use PAYSEC_GIT_TOKEN, never stored with the scan."""
+def _git(args: list[str], timeout: int):
+    """Runs git over HTTPS only. Private repos use PAYSEC_GIT_TOKEN, never stored with the scan."""
     import subprocess
-    check_git_url(url)
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    args = ["git", "-c", "core.symlinks=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"]
+    base = ["git", "-c", "core.symlinks=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"]
     tok = os.environ.get("PAYSEC_GIT_TOKEN")
     if tok:
-        args += ["-c", f"http.extraHeader=Authorization: Basic {__import__('base64').b64encode(('x-access-token:' + tok).encode()).decode()}"]
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    r = subprocess.run(args + ["clone", "--depth", "1", "--no-tags", "--", url, dest], env=env, capture_output=True, text=True, timeout=600)
+        base += ["-c", f"http.extraHeader=Authorization: Basic {__import__('base64').b64encode(('x-access-token:' + tok).encode()).decode()}"]
+    r = subprocess.run(base + args, env=env, capture_output=True, text=True, timeout=timeout)
     if r.returncode != 0:
         why = ((r.stderr or "").strip().splitlines() or ["no reason given"])[-1][:200]
         if any(x in why for x in ("could not read Username", "Authentication failed", "not found")):
             raise ValueError("The repository was not found, or it is private. Check the address. For a private one, your admin sets PAYSEC_GIT_TOKEN on the server.")
         raise ValueError("The code could not be downloaded: " + why)
+
+
+def check_git_repo(url: str) -> None:
+    """Asks the code site if the repository is there, so a typing mistake is caught before anything is created."""
+    import subprocess
+    check_git_url(url)
+    try:
+        _git(["ls-remote", "--", url, "HEAD"], 20)
+    except (subprocess.TimeoutExpired, OSError):
+        pass  # slow or no git: let the scan itself say what happened
+
+
+def clone_repo(url: str, dest: str) -> str:
+    check_git_url(url)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    _git(["clone", "--depth", "1", "--no-tags", "--", url, dest], 600)
     return dest
 
 
@@ -103,6 +119,8 @@ def _same_source(a: D.Scan, b: D.Scan) -> bool:
 
 def _ingest(db, scan: D.Scan, projects: list[dict], suppressed: list[dict], seconds: float, more: dict | None = None):
     supp_meta = {s.fingerprint: s.reason for s in db.query(D.Suppression).filter_by(application_id=scan.application_id, active=True)}
+    if scan.kind in ("path", "git", "upload") and not sum(p.get("files_scanned", 0) for p in projects):
+        raise ValueError("There is no code or settings file here that PaySec can read, so nothing was checked.")
     comps_all = []
     order = []
     for p in projects:
@@ -187,11 +205,23 @@ def run_scan(scan_id: int):
     except Exception as e:
         db.rollback()
         scan = db.get(D.Scan, scan_id)
-        scan.status, scan.error = "failed", str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"
+        scan.status, scan.error = "failed", _why(e)
         db.commit()
         traceback.print_exc()
     finally:
         db.close()
+
+
+def _why(e: Exception) -> str:
+    return str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"
+
+
+def stop_lost_scans(db):
+    """In laptop mode a scan lives inside the server, so one that was running when it stopped will never finish."""
+    if not SANDBOX:
+        for s in db.query(D.Scan).filter(D.Scan.status.notin_(("done", "failed"))):
+            s.status, s.error = "failed", "PaySec was stopped while this scan was running. Start it again."
+        db.commit()
 
 
 def start(scan_id: int):
@@ -229,7 +259,14 @@ def poll_sandbox():
                             scan.status, scan.error = "failed", r["error"]
                             db.commit()
                         else:
-                            _ingest(db, scan, r["projects"], r["suppressed"], r["seconds"])
+                            try:
+                                _ingest(db, scan, r["projects"], r["suppressed"], r["seconds"])
+                            except Exception as e:  # never leave a scan running for ever
+                                traceback.print_exc()
+                                db.rollback()
+                                scan = db.get(D.Scan, r["id"])
+                                scan.status, scan.error = "failed", _why(e)
+                                db.commit()
                     f.unlink()
                 except Exception:
                     traceback.print_exc()
@@ -254,7 +291,7 @@ def worker(sandbox_dir: str):
                 projects, suppressed = _ser_projects(res)
                 out = {"id": job["id"], "projects": projects, "suppressed": suppressed, "seconds": res["seconds"]}
             except Exception as e:
-                out = {"id": job["id"], "error": f"{type(e).__name__}: {e}"}
+                out = {"id": job["id"], "error": _why(e)}
             tmp = done / f".{job['id']}.tmp"
             tmp.write_text(json.dumps(out))
             tmp.rename(done / f"{job['id']}.json")

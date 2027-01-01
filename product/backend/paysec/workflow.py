@@ -80,6 +80,8 @@ ACTION_LABEL = {
 
 OPEN_STATUSES = {"new", "reported", "confirmed", "fixed", "retest_passed", "tiso_approved", "itao_signed",
                  "ra_raised", "ra_accepted", "risk_accepted", "fp_proposed", "fp_tiso_approved"}
+# Things a person may do at any time while the finding waits on someone else. They never put it in that person's queue.
+OPTIONAL = {"fp_propose", "ra_raise", "ra_end", "iso_challenge"}
 CISO_SEVERITIES = {"critical", "high"}
 
 

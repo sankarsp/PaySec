@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { PieChart, Pie, Cell, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, LineChart, Line, CartesianGrid } from "recharts";
 import { api, SEVS, SEV_COL, ROLE_LABEL, CHECK_LABEL, ACTION_UI, fmt, day } from "./api.js";
 
@@ -16,21 +16,26 @@ const Due = ({ c }) => {
   return <div className={"due " + c.state}><b>{day(c.due)}</b><div className="small">{c.stage} · {c.state === "overdue" ? (n ? `${n} ${d} late` : "late") : c.days_left === 0 ? "due today" : `${n} ${d} left`}</div></div>;
 };
 const Loading = () => <div className="card muted">Loading…</div>;
+// One press, one action: a second click is ignored until the first has finished.
+const useOnce = () => { const busy = useRef(false); return (fn) => async (...a) => { if (busy.current) return; busy.current = true; try { return await fn(...a); } finally { busy.current = false; } }; };
+const useEsc = (fn) => { useEffect(() => { const k = (e) => e.key === "Escape" && fn(); window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, []); }; // eslint-disable-line
 const useLoad = (fn, deps = []) => {
   const [d, setD] = useState(null);
   const [err, setErr] = useState("");
-  const reload = () => fn().then(setD).catch((e) => setErr(e.message));
+  const reload = () => fn().then((x) => { setErr(""); setD(x); }).catch((e) => setErr(e.message));
   useEffect(() => { reload(); }, deps); // eslint-disable-line
+  const missed = useRef(false);  // the server was away: load again once it is back, without touching what was typed
+  useEffect(() => { const f = (e) => { if (!e.detail) missed.current = true; else if (missed.current) { missed.current = false; reload(); } }; window.addEventListener("paysec-online", f); return () => window.removeEventListener("paysec-online", f); }, []); // eslint-disable-line
   return [d, reload, err];
 };
 
 /* ------------------------------ Dashboard ------------------------------ */
-export function Dashboard({ go, param }) {
+export function Dashboard({ go, param, me }) {
   const appId = /^app=\d+$/.test(param || "") ? param.slice(4) : "";
   const [d, setD] = useState(null);
   useEffect(() => {  // fresh when opened, when you come back to the page, and every half minute
     let on = true;
-    const load = () => { if (!document.hidden) api("/dashboard" + (appId ? "?application_id=" + appId : "")).then((x) => on && setD(x)).catch(() => {}); };
+    const load = () => { if (!document.hidden) api("/dashboard" + (appId ? "?application_id=" + appId : "")).then((x) => on && setD(x)).catch((e) => { if (on && appId && /access|Not found/i.test(e.message)) go("dashboard"); }); };
     load();
     const t = setInterval(load, 30000);
     window.addEventListener("focus", load);
@@ -49,9 +54,12 @@ export function Dashboard({ go, param }) {
   ];
   const pick = <div className="row" style={{ marginBottom: 14 }}><label htmlFor="dash-app" style={{ margin: 0 }}>Show</label>
     <select id="dash-app" style={{ width: 260 }} value={appId} onChange={(e) => go("dashboard", e.target.value ? "app=" + e.target.value : "")}><option value="">All applications, added together</option>{d.choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+    {d.running.length > 0 && <span className="pill">Scanning now: {d.running.map((x) => x.application).join(", ")}</span>}
     <span className="muted small">Newest scan of {appId ? "this application" : "each application"}. Updated {new Date(d.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.</span></div>;
   if (!d.latest_scans.length && appId)
-    return <>{pick}<div className="card">This application has not been scanned yet. <button className="btn sm gold" onClick={() => go("scan", appId)}>Scan it</button></div></>;
+    return <>{pick}<div className="card">This application has not been scanned yet. {me.roles.includes("pentester") && <button className="btn sm gold" onClick={() => go("scan", appId)}>Scan it</button>}</div></>;
+  if (!d.latest_scans.length && !me.roles.includes("pentester"))
+    return <div className="card">No scan results to show you yet. {d.choices.length ? "A Security tester starts the scans." : "You have not been given an application. Ask your TISO, ITAO or administrator for access."}</div>;
   if (!d.latest_scans.length)
     return (<div className="card" style={{ textAlign: "center", padding: 40 }}>
       <h2>No scans yet</h2><p className="muted">Start with the built-in SamplePay app to see the whole flow in about a minute.</p>
@@ -84,7 +92,7 @@ export function Dashboard({ go, param }) {
       <div className="card" style={{ gridColumn: "span 2" }} data-tour="areas"><h3>Where the risk is</h3><div className="sub">Open findings by area, stacked by severity</div>
         <ResponsiveContainer width="100%" height={210}><BarChart data={d.areas} layout="vertical" margin={{ left: 20 }}>
           <XAxis type="number" allowDecimals={false} /><YAxis type="category" dataKey="area" width={110} interval={0} tick={{ fontSize: 11 }} /><Tooltip /><Legend />
-          {SEVS.map((s) => <Bar key={s} dataKey={s} stackId="a" fill={SEV_COL[s]} onClick={(x) => list("status=open&area=" + x.area)} cursor="pointer" />)}
+          {SEVS.map((s) => <Bar key={s} dataKey={s} stackId="a" fill={SEV_COL[s]} onClick={(x) => list("status=open&area=" + encodeURIComponent(x.area))} cursor="pointer" />)}
         </BarChart></ResponsiveContainer></div>
     </div>
     <div className="grid g2" style={{ marginBottom: 14 }}>
@@ -132,15 +140,16 @@ export function Applications({ me, go, say }) {
   const [T] = useLoad(() => api("/triage/questions"));
   const [form, setForm] = useState(null);
   const [err, setErr] = useState("");
+  const once = useOnce();
   const open = (f) => { setErr(""); setForm(f); window.scrollTo(0, 0); };
-  const save = async () => {
+  const save = once(async () => {
     setErr("");
     try {
       if (form.id) await api(`/applications/${form.id}/triage`, { method: "PUT", body: { answers: form.triage } });
       else await api("/applications", { method: "POST", body: form });
       setForm(null); reload(); say(form.id ? "Answers saved" : "Application added");
     } catch (e) { setErr(e.message); }
-  };
+  });
   const canAdd = me.roles.some((r) => ["pentester", "tiso", "itao"].includes(r));
   const canGive = me.roles.some((r) => ["admin", "tiso", "itao"].includes(r));
   if (!apps) return <Loading />;
@@ -150,17 +159,17 @@ export function Applications({ me, go, say }) {
       {canAdd && <button className="btn" onClick={() => open({ name: "", description: "", business_owner: "", triage: {} })}>Add application</button>}</div>}
     {form && T && (<div className="card" style={{ marginBottom: 14 }}>
       <h3>{form.id ? `Does ${form.name} need a Security Test?` : "New application: does it need a Security Test?"}</h3>
-      {!form.id && <div className="grid g3"><div><label htmlFor="app-name">Name</label><input id="app-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+      {!form.id && <div className="grid g3"><div><label htmlFor="app-name">Name</label><input id="app-name" maxLength={200} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
         <div><label htmlFor="app-owner">Business owner</label><input id="app-owner" value={form.business_owner} onChange={(e) => setForm({ ...form, business_owner: e.target.value })} /></div>
         <div><label htmlFor="app-what">What it does</label><input id="app-what" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div></div>}
       <Triage T={T} answers={form.triage} onChange={(triage) => setForm({ ...form, triage })} />
       {err && <div className="err">{err}</div>}
-      <div className="row" style={{ marginTop: 14 }}><button className="btn gold" disabled={!form.name} onClick={save}>{form.id ? "Save answers" : "Add application"}</button><button className="btn ghost" onClick={() => setForm(null)}>Cancel</button></div>
+      <div className="row" style={{ marginTop: 14 }}><button className="btn gold" disabled={!form.name.trim()} onClick={save}>{form.id ? "Save answers" : "Add application"}</button><button className="btn ghost" onClick={() => setForm(null)}>Cancel</button></div>
     </div>)}
-    <div className="card"><table><thead><tr><th>Application</th><th>Security Test needed?</th><th>Owner</th><th>Open (latest scan)</th><th>Last scan</th><th></th></tr></thead><tbody>
+    <div className="card"><table><thead><tr><th>Application</th><th>Security Test needed?</th><th>Owner</th><th>Open now</th><th>Last scan</th><th></th></tr></thead><tbody>
       {apps.map((a, ai) => (<tr key={a.id}><td><b>{a.name}</b><div className="muted small">{a.description}</div></td><td data-tour={ai === 0 ? "tier" : undefined} style={{ maxWidth: 340 }}>{a.risk ? <><b style={{ color: SEV_COL[a.risk.level] }}>{LEVEL[a.risk.level]}</b> <span className="muted small">{a.risk.score} of {a.risk.max}</span><div className="small">{a.risk.needs}</div></> : <b>Not answered yet</b>}
           {canAdd && <div><button className={"btn sm" + (a.risk ? " ghost" : " gold")} style={{ marginTop: 6 }} onClick={() => open({ id: a.id, name: a.name, triage: a.triage || {} })}>{a.risk ? "Change answers" : "Answer the questions"}</button></div>}</td><td>{a.business_owner}</td>
-        <td>{SEVS.map((s) => a.open[s] ? <span key={s} style={{ marginRight: 6 }}><Sev s={s} /> {a.open[s]}</span> : null)}</td>
+        <td>{SEVS.map((s) => a.open[s] ? <span key={s} style={{ marginRight: 6 }}><Sev s={s} /> {a.open[s]}</span> : null)}{a.last_scan && !SEVS.some((s) => a.open[s]) && <span className="ok">None</span>}</td>
         <td>{a.last_scan_at ? fmt(a.last_scan_at) : <span className="muted">never</span>}</td>
         <td className="row">{me.roles.includes("pentester") && <button className="btn sm" onClick={() => go("scan", a.id)}>Scan</button>}{a.last_scan && <button className="btn sm ghost" onClick={() => go("findings", "scan_id=" + a.last_scan)}>Findings</button>}</td></tr>))}
       {!apps.length && <tr><td colSpan="6" className="muted">{canGive ? "Nothing to show for your role." : "You have not been given an application yet. Ask your TISO, ITAO or administrator for access."}</td></tr>}
@@ -225,6 +234,8 @@ const nameFrom = (kind, target, file) => ({
 export function NewScan({ me, go, param, say }) {
   const [apps, reloadApps] = useLoad(() => api("/applications"));
   const [settings] = useLoad(() => api("/settings"));
+  const [running] = useLoad(() => api("/scans").then((l) => l.filter((s) => !["done", "failed"].includes(s.status))));
+  const once = useOnce();
   const [kind, setKind] = useState("sample");
   const [appId, setAppId] = useState(param || "");
   const [target, setTarget] = useState("");
@@ -232,6 +243,7 @@ export function NewScan({ me, go, param, say }) {
   const [checks, setChecks] = useState(Object.keys(CHECK_LABEL));
   const [auth, setAuth] = useState({ authorised_by: "", authorisation_ref: "", authorisation_scope: "", confirm_authorised: false });
   const [scan, setScan] = useState(null);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   useEffect(() => {
     if (!scan || ["done", "failed"].includes(scan.status)) return;
@@ -240,8 +252,9 @@ export function NewScan({ me, go, param, say }) {
   }, [scan]);
   if (!me.roles.includes("pentester")) return <div className="card">Only a Security tester can start scans. Switch to a Security tester to continue.</div>;
   if (!apps) return <Loading />;
-  const start = async () => {
-    setErr("");
+  if (appId && !apps.some((a) => String(a.id) === String(appId))) setAppId("");
+  const start = once(async () => {
+    setErr(""); setBusy(true);
     try {
       let s;
       if (kind === "network") {
@@ -257,7 +270,8 @@ export function NewScan({ me, go, param, say }) {
       } else s = await api("/scans", { method: "POST", body: { application_id: Number(appId) || null, kind, target, checks, ...auth } });
       setScan(s);
     } catch (e) { setErr(e.message); }
-  };
+    setBusy(false);
+  });
   if (scan) {
     const c = scan.summary?.counts;
     return (<div className="card" style={{ maxWidth: 720 }}>
@@ -278,7 +292,8 @@ export function NewScan({ me, go, param, say }) {
   }
   const ok = (appId || kind !== "network") && auth.authorised_by.length > 2 && auth.authorisation_ref.length > 1 && auth.confirm_authorised && checks.length &&
     (kind === "sample" || (["upload", "network"].includes(kind) ? file : target));
-  return (<div className="grid g2" style={{ alignItems: "start" }}>
+  return (<>{running?.length > 0 && <div className="banner" style={{ background: "#eaf0f7", borderColor: "#c9d2df" }}>{running.map((s) => <span key={s.id} style={{ marginRight: 14 }}>Still scanning <b>{s.application}</b>. <button className="btn sm ghost" onClick={() => setScan(s)}>Watch it</button></span>)}</div>}
+  <div className="grid g2" style={{ alignItems: "start" }}>
     <div className="card">
       <h3>1. What to scan</h3>
       <label htmlFor="scan-app">Application (the title of the report)</label><select id="scan-app" value={appId} onChange={(e) => setAppId(e.target.value)}>
@@ -312,9 +327,9 @@ export function NewScan({ me, go, param, say }) {
       <label className="q" style={{ fontWeight: 400 }}><input type="checkbox" checked={auth.confirm_authorised} onChange={(e) => setAuth({ ...auth, confirm_authorised: e.target.checked })} />
         I confirm I hold written authorisation from the system owner for this scan and scope.</label>
       {err && <div className="err">{err}</div>}
-      <button className="btn gold" style={{ marginTop: 14 }} disabled={!ok} onClick={start}>{kind === "network" ? "Import results" : "Run security scan"}</button>
+      <button className="btn gold" style={{ marginTop: 14 }} disabled={!ok || busy} onClick={start}>{busy ? "Checking…" : kind === "network" ? "Import results" : "Run security scan"}</button>
     </div>
-  </div>);
+  </div></>);
 }
 
 /* ------------------------------ Findings ------------------------------ */
@@ -323,18 +338,23 @@ function parseParam(p) { const o = {}; (p || "").split("&").forEach((kv) => { co
 export function Findings({ me, param, say, refreshQueue }) {
   const init = parseParam(param);
   const [scans, reloadScans] = useLoad(() => api("/scans"));
-  const [f, setF] = useState({ scan_id: init.scan_id || "all", severity: init.severity || "", area: init.area || "", status: init.status || "", q: "" });
+  const [f, setF] = useState({ scan_id: init.scan_id || "all", severity: init.severity || "", area: init.area || "", status: init.status || "", q: init.q || "" });
   const [rows, setRows] = useState(null);
+  const [bad, setBad] = useState("");
   const [open, setOpen] = useState(init.id || null);
   const [adding, setAdding] = useState(false);
   const scope = /^\d+$/.test(f.scan_id) ? { scan_id: f.scan_id } : { current: "true", application_id: f.scan_id.replace(/\D/g, "") };
-  const load = () => { const qs = new URLSearchParams(Object.entries({ ...f, scan_id: "", ...scope }).filter(([, v]) => v)).toString(); api("/findings?" + qs).then(setRows).catch(() => setRows([])); };
+  const load = () => { const qs = new URLSearchParams(Object.entries({ ...f, scan_id: "", ...scope }).filter(([, v]) => v)).toString(); api("/findings?" + qs).then((x) => { setBad(""); setRows(x); }).catch((e) => { setRows(null); setBad(e.message); }); };
+  // Keep the choices in the address, so refresh and back bring the same list.
+  useEffect(() => { const q = Object.entries({ ...f, scan_id: f.scan_id === "all" ? "" : f.scan_id, id: open || "" }).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&"); window.history.replaceState(null, "", "#findings" + (q ? "/" + q.replace(/\//g, "%2F") : "")); }, [f, open]);
   useEffect(load, [f.scan_id, f.severity, f.area, f.status]); // eslint-disable-line
   const shown = useMemo(() => (rows || []).filter((r) => !f.q || `${r.title} ${r.file} ${r.project}`.toLowerCase().includes(f.q.toLowerCase())), [rows, f.q]);
   const areas = useMemo(() => [...new Set((rows || []).map((r) => r.area))].sort(), [rows]);
   if (!scans) return <Loading />;
   const appsIn = [...new Map(scans.map((s) => [s.application_id, s.application]))].sort((a, b) => a[1].localeCompare(b[1]));
   const appName = Object.fromEntries(appsIn);
+  const listed = scans.filter((s) => s.status !== "failed");
+  if (f.scan_id !== "all" && !(f.scan_id.startsWith("app") ? appName[f.scan_id.slice(3)] : listed.some((s) => String(s.id) === f.scan_id))) setF({ ...f, scan_id: "all" });
   const added = (nf) => { setAdding(false); reloadScans(); load(); setOpen(nf.id); refreshQueue(); say("Added and sent to the TISO"); };
   const add = me.roles.includes("pentester") && <button className="btn" onClick={() => setAdding(true)}>Add a finding by hand</button>;
   const form = adding && <AddFinding onClose={() => setAdding(false)} onAdded={added} />;
@@ -345,36 +365,37 @@ export function Findings({ me, param, say, refreshQueue }) {
     <div className="filters">
       <select aria-label="Which findings" value={f.scan_id} onChange={(e) => setF({ ...f, scan_id: e.target.value })}>
         <optgroup label="Newest scans, as on the Dashboard"><option value="all">All applications</option>{appsIn.map(([id, n]) => <option key={id} value={"app" + id}>{n}</option>)}</optgroup>
-        <optgroup label="One scan">{scans.map((s) => <option key={s.id} value={s.id}>{s.kind === "manual" ? `Added by hand · ${s.application}` : s.kind === "network" ? `Network results · ${s.application}` : `Scan #${s.id} · ${s.application} · ${s.status}`}</option>)}</optgroup></select>
+        <optgroup label="One scan">{listed.map((s) => <option key={s.id} value={s.id}>{s.kind === "manual" ? `Added by hand · ${s.application}` : s.kind === "network" ? `Network results · ${s.application}` : `Scan #${s.id} · ${s.application} · ${s.status}`}</option>)}</optgroup></select>
       <select value={f.severity} onChange={(e) => setF({ ...f, severity: e.target.value })}><option value="">All severities</option>{SEVS.map((s) => <option key={s}>{s}</option>)}</select>
       <select value={f.area} onChange={(e) => setF({ ...f, area: e.target.value })}><option value="">All areas</option>{["SAST", "Passwords", "Third-party", "Cloud", "Container", "GitHub", "Mobile", "HTTPS", ...areas].filter((v, i, a) => a.indexOf(v) === i).map((a) => <option key={a}>{a}</option>)}</select>
       <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">All statuses</option><option value="open">Open in workflow</option><option value="overdue">Overdue</option><option value="itao_signed">Awaiting CISO final audit</option><option value="risk_accepted">Risk accepted</option><option value="new">Awaiting review</option><option value="closed">Closed</option><option value="dismissed">Dismissed</option></select>
       <input placeholder="Search title, file, project" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} style={{ flex: 1 }} />
     </div>
     <div className="card" style={{ padding: 0 }}><table><thead><tr><th>Severity</th><th>Finding</th><th>Project · location</th><th>Area</th><th>Status</th><th>Deadline</th></tr></thead><tbody>
-      {!rows ? <tr><td colSpan="6" className="muted">Loading…</td></tr> : shown.map((r) => (
+      {bad ? <tr><td colSpan="6" className="err">{bad}</td></tr> : !rows ? <tr><td colSpan="6" className="muted">Loading…</td></tr> : shown.map((r) => (
         <tr key={r.id} className="click" onClick={() => setOpen(r.id)}><td><Sev s={r.severity} /></td><td><b>{r.title}</b>{r.extra?.not_seen && <div className="muted small">Not seen on {r.extra.not_seen}. Re-test it</div>}{r.extra?.came_back_from && <div className="muted small">Back again. Closed before as #{r.extra.came_back_from}</div>}</td>
           <td><div>{f.scan_id === "all" && appName[r.application_id] !== r.project && <b>{appName[r.application_id]} · </b>}{r.project}</div><div className="mono muted">{r.file}{r.line ? ":" + r.line : ""}</div></td><td>{r.area}</td><td><Status f={r} /></td><td><Due c={r.clock} /></td></tr>))}
       {rows && !shown.length && <tr><td colSpan="6" className="muted">No findings match.</td></tr>}
     </tbody></table></div>
-    <p className="muted small">{shown.length} findings shown.</p>
+    {rows && <p className="muted small">{shown.length} finding{shown.length === 1 ? "" : "s"} shown.</p>}
     {open && <FindingDrawer id={open} me={me} onClose={() => setOpen(null)} onChange={() => { load(); refreshQueue(); }} say={say} />}
   </>);
 }
 
 /* The 31 web and API attack types, tested by hand and recorded one by one. */
 const WT = { todo: ["Not tested", ""], pass: ["No issue", "ok"], issue: ["Issue found", "bad"], na: ["Does not apply", ""] };
-export function WebTests({ me, say, refreshQueue }) {
+export function WebTests({ me, say, refreshQueue, param }) {
   const [apps] = useLoad(() => api("/applications"));
-  const [appId, setAppId] = useState("");
+  const [appId, setApp] = useState(parseParam(param).app || "");
+  const setAppId = (a) => { setApp(a); window.history.replaceState(null, "", "#webtests/app=" + a); };
   const [rows, setRows] = useState(null);
   const [auth, setAuth] = useState({ authorised_by: "", authorisation_ref: "" });
   const [edit, setEdit] = useState(null); // { key, status, note }
   const [issue, setIssue] = useState(null);
   const [err, setErr] = useState("");
   const [only, setOnly] = useState("");
-  const id = appId || (apps && apps[0] ? String(apps[0].id) : "");
-  const load = () => { if (id) api(`/applications/${id}/web-tests`).then((r) => { setRows(r); const last = r.filter((x) => x.authorised_by).sort((a, b) => (a.at < b.at ? 1 : -1))[0]; setAuth({ authorised_by: last?.authorised_by || "", authorisation_ref: last?.authorisation_ref || "" }); }); };
+  const id = (apps || []).some((a) => String(a.id) === appId) ? appId : (apps && apps[0] ? String(apps[0].id) : "");
+  const load = () => { if (id) api(`/applications/${id}/web-tests`).catch((e) => { say(e.message); return []; }).then((r) => { setRows(r); const last = r.filter((x) => x.authorised_by).sort((a, b) => (a.at < b.at ? 1 : -1))[0]; setAuth({ authorised_by: last?.authorised_by || "", authorisation_ref: last?.authorisation_ref || "" }); }); };
   useEffect(() => { setRows(null); setEdit(null); load(); }, [id]); // eslint-disable-line
   if (!apps) return <Loading />;
   if (!apps.length) return <div className="card">You have not been given an application yet.</div>;
@@ -409,6 +430,8 @@ export function WebTests({ me, say, refreshQueue }) {
 
 /* A problem found by hand. Goes straight to the TISO. */
 function AddFinding({ onClose, onAdded, preset }) {
+  const once = useOnce();
+  useEsc(onClose);
   const [apps] = useLoad(() => api("/applications"));
   const [settings] = useLoad(() => api("/settings"));
   const [v, setV] = useState({ application_id: "", area: "", severity: "", title: "", location: "", evidence: "", impact: "", fix: "", authorised_by: "", authorisation_ref: "", confirm_authorised: false, ...preset });
@@ -418,7 +441,7 @@ function AddFinding({ onClose, onAdded, preset }) {
   const appId = v.application_id || (apps.length === 1 ? String(apps[0].id) : "");
   const set = (k) => (e) => setV({ ...v, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
   const ok = appId && v.area && v.severity && v.title.length > 4 && v.location.length > 1 && v.evidence.length > 9 && v.impact.length > 4 && v.fix.length > 4 && v.authorised_by.length > 2 && v.authorisation_ref.length > 1 && v.confirm_authorised;
-  const save = async () => { setErr(""); setBusy(true); try { onAdded(await api("/findings/manual", { method: "POST", body: { ...v, application_id: Number(appId) } })); } catch (e) { setErr(e.message); setBusy(false); } };
+  const save = once(async () => { setErr(""); setBusy(true); try { onAdded(await api("/findings/manual", { method: "POST", body: { ...v, application_id: Number(appId) } })); } catch (e) { setErr(e.message); setBusy(false); } });
   const hand = settings.areas.filter((a) => a.how !== "automated"), auto = settings.areas.filter((a) => a.how === "automated");
   const covers = settings.areas.find((a) => a.name === v.area)?.covers;
   return (<><div className="shade" onClick={onClose} /><div className="drawer" role="dialog" aria-label="Add a finding by hand">
@@ -455,19 +478,24 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
   const [until, setUntil] = useState("");
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
-  useEffect(() => { api("/findings/" + id).then(setF).catch(onClose); }, [id]); // eslint-disable-line
+  useEffect(() => { api("/findings/" + id).then(setF).catch((e) => { say(/access|Not found/i.test(e.message) ? `Finding #${id} was not found, or you do not have access to it` : e.message); onClose(); }); }, [id]); // eslint-disable-line
+  useEsc(onClose);
+  const once = useOnce();
   if (!f) return <><div className="shade" onClick={onClose} /><div className="drawer muted">Loading…</div></>;
-  const act = async (action) => {
+  const act = once(async (action) => {
     setErr("");
     const ui = ACTION_UI[action];
     if ((ui.comment || ui.reason) && pending !== action) { setPending(action); setComment(""); setReason(""); setUntil(""); return; }
     try {
       const nf = await api(`/findings/${f.id}/action`, { method: "POST", body: { action, comment, reason, until } });
       setF(nf); setPending(null); onChange(); say(ACTION_UI[action].label + " ✓");
-    } catch (e) { setErr(e.message); }
-  };
-  const addNote = async () => { if (!note.trim()) return; setF(await api(`/findings/${f.id}/comment`, { method: "POST", body: { comment: note } })); setNote(""); };
-  const ticket = async (system) => { try { const r = await api(`/findings/${f.id}/ticket`, { method: "POST", body: { system } }); setF({ ...f, ticket_ref: r.ticket }); say("Ticket " + r.ticket); } catch (e) { setErr(e.message); } };
+    } catch (e) {
+      const now = await api("/findings/" + f.id).catch(() => null);
+      if (now && now.status !== f.status) { setF(now); setPending(null); onChange(); setErr("Someone else has just acted on this finding. This is how it stands now."); } else setErr(e.message);
+    }
+  });
+  const addNote = once(async () => { if (!note.trim()) return; try { setF(await api(`/findings/${f.id}/comment`, { method: "POST", body: { comment: note } })); setNote(""); say("Comment added"); } catch (e) { say(e.message); } });
+  const ticket = once(async (system) => { try { const r = await api(`/findings/${f.id}/ticket`, { method: "POST", body: { system } }); setF({ ...f, ticket_ref: r.ticket }); say("Ticket " + r.ticket); } catch (e) { say(e.message); } });
   const isFp = f.status.startsWith("fp_") || f.status === "dismissed";
   const isRisk = RISK.includes(f.status);
   const idx = REAL.indexOf(f.status);
@@ -504,12 +532,12 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
         <div className="row">{f.actions.map((a) => <button key={a} className={"btn sm " + (ACTION_UI[a].tone || "")} onClick={() => act(a)}>{ACTION_UI[a].label}</button>)}</div>
         {pending && (<div style={{ marginTop: 10 }}>
           {ACTION_UI[pending].reason && <><label>Reason</label><select value={reason} onChange={(e) => setReason(e.target.value)}><option value="">Choose…</option>{(settings?.fp_reasons || []).map((r) => <option key={r}>{r}</option>)}</select></>}
-          {ACTION_UI[pending].until && <><label>Accept the risk until (max {settings?.max_risk_days || 90} days)</label><input type="date" value={until} onChange={(e) => setUntil(e.target.value)} style={{ width: 200 }} /></>}
+          {ACTION_UI[pending].until && <><label>Accept the risk until (max {settings?.max_risk_days || 90} days)</label><input type="date" min={new Date(Date.now() + 864e5).toISOString().slice(0, 10)} max={new Date(Date.now() + 864e5 * (settings?.max_risk_days || 90)).toISOString().slice(0, 10)} value={until} onChange={(e) => setUntil(e.target.value)} style={{ width: 200 }} /></>}
           <label>{ACTION_UI[pending].comment}</label><textarea value={comment} onChange={(e) => setComment(e.target.value)} />
           <div className="row" style={{ marginTop: 8 }}><button className="btn sm" onClick={() => act(pending)}>Submit: {ACTION_UI[pending].label}</button><button className="btn ghost sm" onClick={() => setPending(null)}>Cancel</button></div>
         </div>)}
         {err && <div className="err">{err}</div>}
-      </div>) : waitingOn && <p className="muted small">Nothing for you to sign on this finding right now.{err && <span className="err"> {err}</span>}</p>}
+      </div>) : (waitingOn || err) && <p className="muted small">Nothing for you to sign on this finding right now.{err && <span className="err"> {err}</span>}</p>}
 
       <div data-tour="drawer-record"><h3 style={{ marginTop: 18 }}>Record</h3>
       <div className="timeline">
@@ -534,12 +562,12 @@ export function Queue({ me, say, refreshQueue }) {
   const acting = rows.filter((r) => r.status !== "new");
   const fresh = rows.filter((r) => r.status === "new");
   const T = ({ list }) => (<table><thead><tr><th>Severity</th><th>Finding</th><th>Project</th><th>Status</th><th>Deadline</th></tr></thead><tbody>
-    {list.map((r) => <tr key={r.id} className="click" onClick={() => setOpen(r.id)}><td><Sev s={r.severity} /></td><td><b>{r.title}</b><div className="mono muted">{r.file}:{r.line}</div></td><td>{r.project}</td><td><Status f={r} /></td><td><Due c={r.clock} /></td></tr>)}
+    {list.map((r) => <tr key={r.id} className="click" onClick={() => setOpen(r.id)}><td><Sev s={r.severity} /></td><td><b>{r.title}</b><div className="mono muted">{r.file}{r.line ? ":" + r.line : ""}</div></td><td>{r.project}</td><td><Status f={r} /></td><td><Due c={r.clock} /></td></tr>)}
     {!list.length && <tr><td colSpan="5" className="muted">Nothing waiting on you.</td></tr>}</tbody></table>);
   return (<>
     <p className="muted">Items waiting on you as {me.roles.map((r) => ROLE_LABEL[r]).join(", ")}.</p>
     <div className="card" style={{ padding: 0, marginBottom: 14 }}><h3 style={{ padding: "14px 16px 0" }}>Needs your sign-off ({acting.length})</h3><T list={acting} /></div>
-    {me.roles.includes("pentester") && <div className="card" style={{ padding: 0 }}><h3 style={{ padding: "14px 16px 0" }}>New from the scanner, awaiting review ({fresh.length})</h3><T list={fresh.slice(0, 100)} /></div>}
+    {me.roles.includes("pentester") && <div className="card" style={{ padding: 0 }}><h3 style={{ padding: "14px 16px 0" }}>New from the scanner, awaiting review ({fresh.length})</h3><T list={fresh.slice(0, 100)} />{fresh.length > 100 && <p className="muted small" style={{ padding: "0 16px" }}>The first 100, most serious first. See all of them on the Findings page.</p>}</div>}
     {open && <FindingDrawer id={open} me={me} onClose={() => setOpen(null)} onChange={() => { reload(); refreshQueue(); }} say={say} />}
   </>);
 }
@@ -549,7 +577,7 @@ export function Reports() {
   const [scans] = useLoad(() => api("/scans"));
   if (!scans) return <Loading />;
   const done = scans.filter((s) => s.status === "done");
-  return (<div className="card" style={{ padding: 0 }}><table><thead><tr><th>Scan</th><th>Application</th><th>Findings</th><th>Finished</th><th>Reports and exports</th></tr></thead><tbody>
+  return (<div className="card" style={{ padding: 0 }}><table><thead><tr><th>Scan</th><th>Application</th><th>Found at the time</th><th>Finished</th><th>Reports and exports</th></tr></thead><tbody>
     {done.map((s, si) => (<tr key={s.id}><td>#{s.id}</td><td><b>{s.application}</b><div className="mono muted">{s.target}</div></td>
       <td>{SEVS.map((v) => <span key={v} style={{ marginRight: 8 }}><Sev s={v} /> {s.summary.counts?.[v] ?? 0}</span>)}</td><td>{fmt(s.finished_at)}</td>
       <td className="row">
@@ -569,9 +597,10 @@ export function Settings({ me, say }) {
   const [users, reloadUsers] = useLoad(() => (me.roles.includes("admin") ? api("/users") : Promise.resolve(null)));
   const [nu, setNu] = useState({ username: "", name: "", email: "", roles: ["dev"], password: "" });
   const [err, setErr] = useState("");
+  const once = useOnce();
   if (!s) return <Loading />;
   const L = s.licence;
-  const addUser = async () => { setErr(""); try { await api("/users", { method: "POST", body: nu }); setNu({ username: "", name: "", email: "", roles: ["dev"], password: "" }); reloadUsers(); window.dispatchEvent(new Event("paysec-people")); say("User added"); } catch (e) { setErr(e.message); } };
+  const addUser = once(async () => { setErr(""); try { await api("/users", { method: "POST", body: nu }); setNu({ username: "", name: "", email: "", roles: ["dev"], password: "" }); reloadUsers(); window.dispatchEvent(new Event("paysec-people")); say("User added"); } catch (e) { setErr(e.message); } });
   const Yes = ({ v }) => <span className={v ? "ok" : "muted"}>{v ? "● Connected" : "○ Not configured"}</span>;
   return (<div className="grid g2" style={{ alignItems: "start" }}>
     <div className="card"><h3>Licence</h3><p>{L.message}</p>{L.customer && <p className="small muted">Edition {L.edition} · {L.seats} seats · expires {L.expires}</p>}

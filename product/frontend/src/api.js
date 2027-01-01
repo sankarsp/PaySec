@@ -1,17 +1,25 @@
+// A form mistake comes back as a list of technical entries. Say it in words.
+const plain = (d) => (Array.isArray(d) ? d.map((x) => `${String(x.loc?.at(-1) ?? "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())}: ${(x.msg || "not valid").replace(/^String should have/, "needs").replace(/^Input should be/, "should be")}`).join(". ") : "Something went wrong. Try again.");
+
 export async function api(path, opts = {}) {
   const init = { credentials: "same-origin", ...opts, headers: { ...(opts.headers || {}) } };
   if (opts.body && !(opts.body instanceof FormData)) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(opts.body);
   }
-  const r = await fetch("/api" + path, init);
+  let r;
+  try { r = await fetch("/api" + path, init); } catch {
+    window.dispatchEvent(new CustomEvent("paysec-online", { detail: false }));
+    throw new Error("PaySec is not answering. Check that it is still running, then try again.");
+  }
+  window.dispatchEvent(new CustomEvent("paysec-online", { detail: true }));
   if (r.status === 401 && !path.startsWith("/auth")) {
     window.dispatchEvent(new Event("paysec-signed-out"));
   }
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
   if (!r.ok) {
-    const msg = typeof data === "object" ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : data;
+    const msg = r.status >= 500 ? "PaySec hit a problem on the server. Try again, and check the server log if it happens again." : data && typeof data === "object" ? (typeof data.detail === "string" ? data.detail : plain(data.detail)) : data;
     throw new Error(msg || r.statusText);
   }
   return data;

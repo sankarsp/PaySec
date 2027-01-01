@@ -12,6 +12,8 @@ scan summary says which engines ran.
 """
 from __future__ import annotations
 
+import threading
+import time
 import json
 import os
 import re
@@ -85,13 +87,33 @@ def _version(cmd):
         return "unknown"
 
 
+_seen: dict = {"at": 0.0, "path": None, "engines": None, "busy": False}
+
+
+def _look():
+    try:
+        _seen.update(engines=_available(), path=os.environ.get("PATH"), at=time.time())
+    finally:
+        _seen["busy"] = False
+
+
 def available() -> dict:
-    """Which engines this host or sandbox has. Shown on the Settings page and in each scan."""
+    """Which engines this host or sandbox has. Asking each one takes seconds, so the last answer is shown while a newer one is fetched."""
+    if _seen["engines"] is None or _seen["path"] != os.environ.get("PATH"):
+        _look()
+    elif time.time() - _seen["at"] > 300 and not _seen["busy"]:
+        _seen["busy"] = True
+        threading.Thread(target=_look, daemon=True).start()
+    out = {k: dict(v) for k, v in _seen["engines"].items()}
+    out["trivy"]["db"] = (Path(TRIVY_CACHE) / "db" / "trivy.db").exists()
+    return out
+
+
+def _available() -> dict:
     out = {}
     for name, cmd in (("semgrep", ["semgrep", "--version"]), ("trivy", ["trivy", "--version"]), ("gitleaks", ["gitleaks", "version"])):
         b = _bin(name)
         out[name] = {"installed": bool(b), "version": _version(cmd) if b else "", "disabled": name in DISABLED}
-    out["trivy"]["db"] = (Path(TRIVY_CACHE) / "db" / "trivy.db").exists()
     return out
 
 
