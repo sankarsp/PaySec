@@ -1,8 +1,12 @@
 # Installs and starts the laptop demo on a real Windows computer and a real Mac, then scans the sample app.
 name: Windows and Mac
+# Mac and Windows time costs more on a private repository, so this runs once a month, when a start file changes, or by hand
+# (Actions > Windows and Mac > Run workflow). Run it by hand before sending a new version to a customer.
 on:
   pull_request:
-    paths: ["product/**", ".github/workflows/windows-mac.yml", ".gitattributes"]
+    paths: ["product/start-demo.*", ".gitattributes"]
+  schedule:
+    - cron: "23 12 3 * *"
   workflow_dispatch:
 permissions:
   contents: read

@@ -117,6 +117,12 @@ def oidc_login_url(state: str, nonce: str) -> str:
     return d["authorization_endpoint"] + "?" + urlencode(q)
 
 
+def keep_duties_apart(roles: list[str]) -> list[str]:
+    """Someone in both an Admin and a review group gets the review roles only. Accounts and sign-offs must stay with different people."""
+    review = [r for r in roles if r not in ("admin", "viewer")]
+    return [r for r in roles if r != "admin"] if "admin" in roles and review else roles
+
+
 def oidc_exchange(code: str) -> dict:
     import httpx
     d = _discovery()
