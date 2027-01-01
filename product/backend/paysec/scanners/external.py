@@ -58,13 +58,18 @@ def _rel(path: str) -> str:
     return path.lstrip("/")
 
 
-def _link(target: Path, link: str):
-    """A second way into the folder. Windows allows ordinary links only to administrators, so use a junction there."""
-    if os.name == "nt":
-        import _winapi
-        _winapi.CreateJunction(str(target), link)
-    else:
-        os.symlink(target, link, target_is_directory=True)
+def _second_way_in(root: Path, there: str):
+    """The same files at a path the code can't know in advance. Windows: a copy, because Gitleaks doesn't look inside links there."""
+    if os.name != "nt":
+        os.symlink(root, there, target_is_directory=True)
+        return
+    for p in walk_all(root):
+        to = Path(there) / p.relative_to(root)
+        to.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copyfile(p, to)
+        except OSError:  # locked or no permission
+            continue
 
 
 def _bin(name):
@@ -260,11 +265,12 @@ def gitleaks(root: Path, project: str) -> tuple[list[Finding], str]:
         # Gitleaks always reads a .gitleaksignore in the code. Its entries match on file path, so scan through a
         # link with a random name: nothing written in advance inside the code can match.
         link = os.path.join(tmp, secrets.token_hex(8))
-        _link(root.resolve(), link)
+        _second_way_in(root.resolve(), link)
         prefix = link + os.sep
         r = _run(["gitleaks", "dir", prefix + ".", "--config", config, "--ignore-gitleaks-allow", "--gitleaks-ignore-path", tmp, "--report-format", "json", "--report-path", report, "--redact", "--no-banner",
                   "--exit-code", "0", "--log-level", "error", "--max-target-megabytes", "2"], cwd=tmp)
-        os.rmdir(link) if os.name == "nt" else os.unlink(link)  # only the link, never what it points to
+        if os.name != "nt":
+            os.unlink(link)  # only the link, never what it points to
         if r.returncode != 0 or not os.path.exists(report):
             return [], f"failed (exit {r.returncode}): {(r.stderr or '').strip()[-200:]}"
         data = json.loads(Path(report).read_text(encoding="utf-8")) or []
