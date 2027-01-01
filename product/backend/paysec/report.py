@@ -7,7 +7,7 @@ from jinja2 import Environment
 from markupsafe import Markup
 
 from . import sla
-from .workflow import ACTION_LABEL, ROLES, STATUS_LABEL
+from .workflow import ACTION_LABEL, OPEN_STATUSES, ROLES, STATUS_LABEL
 
 SEVS = ["critical", "high", "medium", "low"]
 W = {"critical": 10, "high": 5, "medium": 2, "low": 1}
@@ -50,8 +50,8 @@ REPORT = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta nam
 <h2>1. Summary</h2>
 {% if scan.summary.coverage %}<div class="box"><b>One page was checked. This is not a full test of the site.</b><br>Checked: {{ scan.summary.coverage.checked|join(', ') }}.<br>Not checked: {{ scan.summary.coverage.not_checked|join(', ') }}.</div>{% endif %}
 <div class="stats"><div><b>{{ projects|length }}</b>projects</div><div class="c"><b>{{ c.critical }}</b>critical</div><div class="h"><b>{{ c.high }}</b>high</div><div class="m"><b>{{ c.medium }}</b>medium</div><div class="l"><b>{{ c.low }}</b>low</div></div>
-<p><b>{{ raised }} raised, {{ dismissed|length }} dismissed as false positives after manual review, {{ confirmed }} remaining.</b>
-The counts above leave out the dismissed ones.{% if suppressed %} {{ suppressed|length }} known false positives were suppressed on this scan because their code has not changed since they were approved (section 6).{% endif %}</p>
+<p><b>{{ raised }} raised, {{ closed }} fixed and signed off, {{ dismissed|length }} dismissed as false positives after manual review, {{ confirmed }} open.</b>
+The counts above are the open ones.{% if suppressed %} {{ suppressed|length }} known false positives were suppressed on this scan because their code has not changed since they were approved (section 6).{% endif %}</p>
 {% if areas %}<p>Findings by area: {% for a, n in areas %}{{ a }} {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
 <p>Sign-off progress: <b>{{ closed }}</b> closed, <b>{{ in_progress }}</b> in progress, <b>{{ new }}</b> awaiting first review.{% if overdue %} <b>{{ overdue }}</b> past the deadline.{% endif %}</p>
 <p class="muted">Fix deadlines in working days, from TISO confirmation to a passed re-test: Critical {{ sla_fix.critical }}, High {{ sla_fix.high }}, Medium {{ sla_fix.medium }}, Low {{ sla_fix.low }}. Critical and High findings close only after the CISO's final audit; Medium and Low close with the ITAO.</p>
@@ -67,16 +67,19 @@ The counts above leave out the dismissed ones.{% if suppressed %} {{ suppressed|
 </tbody></table>
 
 <h2>3. Critical and high findings</h2>
+{% if not c.critical and not c.high %}<p>None open.</p>{% endif %}
 {% for p in projects %}{% set top = p.findings|selectattr('severity','in',['critical','high'])|list %}{% if top %}
 <h3>{{ p.name }} <span class="muted">— risk {{ p.risk }}</span></h3>
 <table><thead><tr><th>Severity</th><th>Area</th><th>Finding</th><th>Location</th><th>How to fix</th><th>Status</th><th>Deadline</th></tr></thead><tbody>
-{% for f in top %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.area }}</td><td><b>{{ f.title }}</b>{% if f.impact %}<br><span class="muted">Real impact: {{ f.impact }}</span>{% endif %}</td><td class="mono">{{ f.file }}:{{ f.line }}</td><td>{{ f.fix }}</td><td>{{ status_label(f.status) }}</td><td>{{ deadline(f) }}</td></tr>{% endfor %}
+{% for f in top %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.area }}</td><td><b>{{ f.title }}</b>{% if f.impact %}<br><span class="muted">Real impact: {{ f.impact }}</span>{% endif %}</td><td class="mono">{{ f.file }}{{ ':%s' % f.line if f.line else '' }}</td><td>{{ f.fix }}</td><td>{{ status_label(f.status) }}</td><td>{{ deadline(f) }}</td></tr>{% endfor %}
 </tbody></table>{% endif %}{% endfor %}
 
 <h2 class="page">4. Medium and low findings</h2>
 <table><thead><tr><th>Severity</th><th>Project</th><th>Area</th><th>Finding</th><th>Location</th><th>Status</th><th>Deadline</th></tr></thead><tbody>
-{% for f in rest %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.project }}</td><td>{{ f.area }}</td><td>{{ f.title }}</td><td class="mono">{{ f.file }}:{{ f.line }}</td><td>{{ status_label(f.status) }}</td><td>{{ deadline(f) }}</td></tr>{% else %}<tr><td colspan="7">None.</td></tr>{% endfor %}
+{% for f in rest %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.project }}</td><td>{{ f.area }}</td><td>{{ f.title }}</td><td class="mono">{{ f.file }}{{ ':%s' % f.line if f.line else '' }}</td><td>{{ status_label(f.status) }}</td><td>{{ deadline(f) }}</td></tr>{% else %}<tr><td colspan="7">None.</td></tr>{% endfor %}
 </tbody></table>
+{% if closed_list %}<h3>Fixed and signed off</h3><table><thead><tr><th>Severity</th><th>Project</th><th>Finding</th><th>Location</th><th>Deadline</th></tr></thead><tbody>
+{% for f in closed_list %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.project }}</td><td>{{ f.title }}</td><td class="mono">{{ f.file }}{{ ':%s' % f.line if f.line else '' }}</td><td>{{ deadline(f) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
 
 <h2>5. Dismissed as false positives</h2>
 <p class="muted">Dismissed findings stay on the record. Each was proposed by a Security tester with evidence and approved by the TISO; Criticals were also endorsed by the ISO.</p>
@@ -114,11 +117,11 @@ BOARD = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 {% if scan.summary.coverage %}<div class="box"><b>One page was checked. This is not a full test of the site.</b><br>Checked: {{ scan.summary.coverage.checked|join(', ') }}.<br>Not checked: {{ scan.summary.coverage.not_checked|join(', ') }}.</div>{% endif %}
 <h2>Top risks in plain English</h2>
 <table><thead><tr><th>Risk</th><th>What could happen</th><th>Where</th></tr></thead><tbody>
-{% for f in top %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span> {{ f.title }}</td><td>{{ f.impact or f.meaning }}</td><td>{{ f.project }}</td></tr>{% endfor %}
+{% for f in top %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span> {{ f.title }}</td><td>{{ f.impact or f.meaning }}</td><td>{{ f.project }}</td></tr>{% else %}<tr><td colspan="3">Nothing is open.</td></tr>{% endfor %}
 </tbody></table>
 <h2>What we are asking for</h2>
 <div class="box"><ol style="margin:0;padding-left:18px;line-height:1.7">
-<li>Fix all {{ c.critical }} critical findings within {{ sla_fix.critical }} working days; high within {{ sla_fix.high }} working days.{% if overdue %} {{ overdue }} are already past their deadline.{% endif %}</li>
+<li>{% if c.critical %}Fix all {{ c.critical }} critical findings within {{ sla_fix.critical }} working days{% if c.high %}; high within {{ sla_fix.high }} working days{% endif %}.{% elif c.high %}Fix all {{ c.high }} high findings within {{ sla_fix.high }} working days.{% else %}Keep medium and low fixes on their deadlines.{% endif %}{% if overdue %} {{ overdue }} are already past their deadline.{% endif %}</li>
 {% if has_passwords %}<li>Rotate every exposed password, key and token listed under “Passwords” immediately.</li>{% endif %}
 <li>Re-scan after fixes; the TISO approves, the ITAO signs off, and the CISO audits every critical and high before it closes.</li></ol></div>
 <p class="muted">Areas covered: {{ areas }}. Full detail in the assessment report for scan #{{ scan.id }}.</p>
@@ -145,7 +148,8 @@ def _deadline(f):
 
 
 def _context(app, scan, findings, suppressed, events):
-    live = [f for f in findings if f.status != "dismissed"]
+    live = [f for f in findings if f.status in OPEN_STATUSES]  # fixed and dismissed ones are listed on their own
+    closed = [f for f in findings if f.status == "closed"]
     dismissed = [f for f in findings if f.status == "dismissed"]
     c = Counter(f.severity for f in live)
     c = {s: c.get(s, 0) for s in SEVS}
@@ -171,7 +175,7 @@ def _context(app, scan, findings, suppressed, events):
                 confirmed=len(live), dismissed=dismissed, suppressed=suppressed,
                 areas=Counter(f.area for f in live).most_common(), heat=sorted(heat.items(), key=lambda x: -sum(W[s] * n for s, n in x[1].items())),
                 maxrisk=max([p.risk for p in projects] + [1]), rest=[f for f in live if f.severity in ("medium", "low")],
-                closed=sum(f.status == "closed" for f in live), new=sum(f.status == "new" for f in live),
+                closed=len(closed), closed_list=closed, new=sum(f.status == "new" for f in live),
                 in_progress=sum(f.status not in ("new", "closed") for f in live), events=evs, sla_fix=sla.FIX, deadline=_deadline,
                 overdue=sum((sla.clock(f) or {}).get("state") == "overdue" for f in live),
                 sample=scan.kind == "sample", engines=(scan.summary or {}).get("engines", {}), sbom_count=len(scan.sbom.get("components", [])) if scan.sbom else 0)
@@ -198,9 +202,9 @@ def render_board(app, scan, findings) -> str:
     rag, col = (("Red", "#b42318") if c["critical"] else ("Amber", "#c4520f") if c["high"] else ("Green", "#2e7d32"))
     if rag == "Green" and (scan.summary or {}).get("coverage"):  # one page is not enough to call a site green
         rag, col = "Not fully tested", "#6b7a90"
-    head = (f"{c['critical']} critical and {c['high']} high-risk issues were confirmed across {len(ctx['projects'])} systems. "
+    head = (f"{c['critical']} critical and {c['high']} high-risk issues are open across {len(ctx['projects'])} systems. "
             f"{ctx['closed']} have been fixed, re-tested and signed off.")
-    top = sorted([f for f in findings if f.status not in ("dismissed",)], key=lambda f: (SEVS.index(f.severity), -len(f.impact or "")))
+    top = sorted([f for f in findings if f.status in OPEN_STATUSES], key=lambda f: (SEVS.index(f.severity), -len(f.impact or "")))
     seen, uniq = set(), []
     for f in top:
         if f.title not in seen:

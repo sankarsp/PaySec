@@ -78,6 +78,16 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.5.7 to 1.6.0
+
+No database change. The Dashboard shows Medium and Low next to Critical and High, so the four add up to **All open**.
+
+**CTO report:** open **Reports**, choose all applications or one, and press **Open the CTO report**. It gives the position, what to decide, what to fix first, progress and deadlines, who has the next step, each critical and high problem explained, and what was not tested.
+
+**Values are hidden everywhere.** Before, a short password, or a card number in a finding about something else, could be readable in the code example. They are now hidden in every finding. Examples already stored are cleaned at the first start. Reports saved as PDF before this version are not changed, so check them before you share them, and change any password that was readable.
+
+**Older reports:** the assessment report and the board summary count open findings only, so the board position turns from Red once the critical ones are closed. Fixed findings are listed on their own.
+
 ## Upgrading from 1.5.6 to 1.5.7
 
 No database change. Found by using the product as each of the nine people.

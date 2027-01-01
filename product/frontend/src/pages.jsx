@@ -67,12 +67,15 @@ export function Dashboard({ go, param, me }) {
   return (<>
     {lic.state !== "active" && <div className={"banner" + (lic.state === "expired" ? " red" : "")}>{lic.message}</div>}
     {pick}
-    <div className="grid g4" style={{ marginBottom: 14 }} data-tour="kpis">
+    <div className="grid g6" style={{ marginBottom: 14 }} data-tour="kpis">
       <button className="card kpi crit" onClick={() => list("status=open&severity=critical")}><b>{d.severity.critical}</b><span>Critical, open</span></button>
       <button className="card kpi high" onClick={() => list("status=open&severity=high")}><b>{d.severity.high}</b><span>High, open</span></button>
-      <button className="card kpi" onClick={() => list("status=open")}><b>{d.open}</b><span>All open{d.not_seen > 0 && `, of which ${d.not_seen} not seen in the newest scan. Re-test and sign them off`}</span></button>
+      <button className="card kpi medium" onClick={() => list("status=open&severity=medium")}><b>{d.severity.medium}</b><span>Medium, open</span></button>
+      <button className="card kpi low" onClick={() => list("status=open&severity=low")}><b>{d.severity.low}</b><span>Low, open</span></button>
+      <button className="card kpi" onClick={() => list("status=open")}><b>{d.open}</b><span>All open, the four added up</span></button>
       <button className="card kpi ok" onClick={() => list("status=closed")}><b>{d.closed}</b><span>Fixed, re-tested and signed off</span></button>
     </div>
+    {d.not_seen > 0 && <p className="muted small" style={{ margin: "-4px 0 14px" }}><b>{d.not_seen} of the {d.open} open {d.not_seen === 1 ? "was" : "were"} not seen in the newest scan.</b> Probably fixed. {d.not_seen === 1 ? "It stays" : "They stay"} open until re-tested and signed off.</p>}
     <div className="card slabar" style={{ marginBottom: 14 }} data-tour="sla">
       <div><h3>Deadlines</h3><div className="sub">Working days, from TISO confirmation to a passed re-test</div></div>
       <button className={"slabox" + (d.sla.overdue ? " bad" : "")} onClick={() => list("status=overdue")}><b>{d.sla.overdue}</b> overdue</button>
@@ -411,6 +414,7 @@ export function WebTests({ me, say, refreshQueue, param }) {
       <div className="grid g3"><div><label htmlFor="wt-app">Application</label><select id="wt-app" value={id} onChange={(e) => setAppId(e.target.value)}>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
         {can && <><div><label htmlFor="wt-by">Testing authorised by</label><input id="wt-by" value={auth.authorised_by} onChange={(e) => setAuth({ ...auth, authorised_by: e.target.value })} placeholder="Name, title" /></div>
           <div><label htmlFor="wt-ref">Authorisation reference</label><input id="wt-ref" value={auth.authorisation_ref} onChange={(e) => setAuth({ ...auth, authorisation_ref: e.target.value })} placeholder="Change, ticket or email" /></div></>}</div>
+      {done === 0 && <p style={{ margin: "14px 0 0" }}><b>Nothing is recorded yet.</b> A scan never fills this page in. {can ? "Try an attack yourself, then press the result next to it." : "A Security tester tries each attack and records the result here."}</p>}
       <p style={{ margin: "14px 0 6px" }}><b>{done} of {rows.length} done.</b> <span className="muted">{n("pass")} no issue · {n("issue")} with an issue · {n("na")} do not apply</span></p>
       <div className="wt-bar" role="img" aria-label={`${done} of ${rows.length} done`}><i style={{ width: (100 * done) / rows.length + "%" }} /></div>
       <p className="muted small">Test by hand, on a test system, and only with permission. Some tests show what the scans already found, as a place to start. That never counts as done: a result here means a person tried it.</p>
@@ -575,9 +579,16 @@ export function Queue({ me, say, refreshQueue }) {
 /* ------------------------------ Reports ------------------------------ */
 export function Reports() {
   const [scans] = useLoad(() => api("/scans"));
+  const [app, setApp] = useState("");
   if (!scans) return <Loading />;
   const done = scans.filter((s) => s.status === "done");
-  return (<div className="card" style={{ padding: 0 }}><table><thead><tr><th>Scan</th><th>Application</th><th>Found at the time</th><th>Finished</th><th>Reports and exports</th></tr></thead><tbody>
+  const apps = [...new Map(done.map((s) => [s.application_id, s.application]))].sort((a, b) => a[1].localeCompare(b[1]));
+  return (<>{done.length > 0 && <div className="card" style={{ marginBottom: 14 }} data-tour="reports-cto"><h3>CTO report</h3>
+    <p className="muted" style={{ marginTop: -4 }}>The position, what to decide, what to fix first, who has the next step, every critical and high problem explained, and what was not tested. As it stands now.</p>
+    <div className="row"><select aria-label="Application for the CTO report" style={{ width: 260 }} value={app} onChange={(e) => setApp(e.target.value)}><option value="">All applications</option>{apps.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>
+      <a className="btn gold" href={"/api/reports/cto" + (app ? "?application_id=" + app : "")} target="_blank" rel="noreferrer">Open the CTO report</a><span className="muted small">Then choose Print / Save PDF.</span></div></div>}
+  <h3>Reports for one scan</h3>
+  <div className="card" style={{ padding: 0 }}><table><thead><tr><th>Scan</th><th>Application</th><th>Found at the time</th><th>Finished</th><th>Reports and exports</th></tr></thead><tbody>
     {done.map((s, si) => (<tr key={s.id}><td>#{s.id}</td><td><b>{s.application}</b><div className="mono muted">{s.target}</div></td>
       <td>{SEVS.map((v) => <span key={v} style={{ marginRight: 8 }}><Sev s={v} /> {s.summary.counts?.[v] ?? 0}</span>)}</td><td>{fmt(s.finished_at)}</td>
       <td className="row">
@@ -588,7 +599,7 @@ export function Reports() {
         <a className="btn sm ghost" href={`/api/scans/${s.id}/export.csv`}>CSV</a>
       </td></tr>))}
     {!done.length && <tr><td colSpan="5" className="muted">No finished scans yet.</td></tr>}
-  </tbody></table></div>);
+  </tbody></table></div></>);
 }
 
 /* ------------------------------ Settings ------------------------------ */

@@ -136,7 +136,7 @@ SECRETS = [
          "Remove the key, rotate it and re-encrypt the stored values. Inject the key at runtime (environment variable from a vault, KMS or HSM) and never commit it.",
          "The key that unlocks every encrypted password is in the code.", "All 'encrypted' credentials can be read.", exclude=r"(\$\{|getenv|environ|[:=]\s*(true|false)\b|[:=]\s*(\{\w+\}|<[\w -]+>|@\w+@|%\w+%)\s*$)", cwe="CWE-321"),
     Rule("SEC-009", "Passwords", "high", "Database URL with embedded password", r"(postgres(ql)?|mysql|mongodb(\+srv)?|redis|amqp|sqlserver)://[^:\s/]+:[^@\s$]{3,}@", ["*"],
-         "Use a connection string without the password and inject credentials from a vault.", "Database credentials are in the code.", "Direct database access.", exclude=r"://[<{$]?user(name)?[>}]?:[<{$]?(pass(word)?|pwd|secret)[>}]?@", cwe="CWE-798"),
+         "Use a connection string without the password and inject credentials from a vault.", "Database credentials are in the code.", "Direct database access.", exclude=r"://[<{$]?user(name)?[>}]?:[<{$]?(pass(word)?|pwd|secret)[>}]?@|://[^:\s/]+:\{[A-Za-z_][\w.]*(\[[\w'-]*\])?\}@", cwe="CWE-798"),
     Rule("SEC-010", "Passwords", "medium", "Google API key", r"AIza[0-9A-Za-z\-_]{35}", ["*"],
          "Restrict the key by API and referrer/app, or rotate it.", "An API key is in the code.", "Quota abuse and data access under your account.", flags=0),
 ]

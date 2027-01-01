@@ -82,7 +82,7 @@ class Finding:
         return self
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        return {**asdict(self), "snippet": hide(self.snippet)}  # after the fingerprint, so a finding keeps its identity
 
 
 def is_text_file(p: Path) -> bool:
@@ -123,6 +123,40 @@ def mask(s: str, keep: int = 4) -> str:
         v = m.group(0)
         return v[:keep] + "•" * max(4, len(v) - keep * 2) + v[-keep:] if len(v) > keep * 2 + 2 else "•" * len(v)
     return re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9+/=_\-]{16,}(?![A-Za-z0-9])", _m, s)
+
+
+DOTS = "••••••••"
+CARD = re.compile(r"(?<![\w.])\d(?:[ -]?\d){12,18}(?![\w.])")
+AWS_KEY = re.compile(r"\b(AKIA|ASIA)[A-Z0-9]{12}([A-Z0-9]{4})\b")
+URL_LOGIN = re.compile(r"(://[^\s:/@'\"]*:)([^\s/@'\"]+)(@)")
+NAMED = re.compile(r"""((?:pass(?:word|wd|phrase|code)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|encryption[_-]?key|key[_-]?hex|(?<![a-z])(?:cvv|pin))[\w.-]*["']?\s*(?:=>|:=|[:=])\s*)("[^"]*"|'[^']*'|[^\s"',;)}\]]+)""", re.I)
+QUOTED_KEY = re.compile(r"""(["'])(?=[^"']*\d)(?=[^"']*[A-Za-z])([A-Za-z0-9+/=_-]{20,})\1""")
+# A place a value is read from, not the value: os.environ["X"], ${{ secrets.X }}, get_secret(), true
+POINTER = re.compile(r"^(?:\$\{|\$\(|\$[A-Za-z_]\w*$|\{\{|%\(|<[\w -]+>$|[A-Za-z_]\w*(?:::|\.)?\w*[\[(]|[A-Za-z_]+(?:\.[A-Za-z_]+)+(?:[\[(]|$)|=|&|(?:true|false|null|none|nil|undefined|str|string|int|env|request|config|settings)$)|•", re.I)
+
+
+def _card(m):
+    d = [int(c) for c in m.group() if c.isdigit()][::-1]
+    real = len(set(d)) > 1 and (sum(d[0::2]) + sum(sum(divmod(2 * x, 10)) for x in d[1::2])) % 10 == 0
+    return f"{DOTS}{''.join(map(str, d[3::-1]))}" if real else m.group()
+
+
+def _named(m):
+    v = m.group(2)
+    quote = v[0] if v[0] in "\"'" else ""
+    inner = v.strip(quote) if quote else v
+    if not inner or (quote and re.fullmatch(r"\$?\{.*\}", inner)) or "•" in inner or (not quote and POINTER.search(inner)):
+        return m.group()
+    return m.group(1) + quote + DOTS + quote
+
+
+def hide(s: str) -> str:
+    """Hide passwords, keys and card numbers in any code we show or store, whatever the finding is about."""
+    s = CARD.sub(_card, s or "")
+    s = AWS_KEY.sub(lambda m: m.group(1) + DOTS + m.group(2), s)
+    s = URL_LOGIN.sub(lambda m: m.group() if POINTER.search(m.group(2)) else m.group(1) + DOTS + m.group(3), s)
+    s = NAMED.sub(_named, s)
+    return QUOTED_KEY.sub(lambda m: m.group(1) + m.group(2)[:4] + DOTS + m.group(2)[-4:] + m.group(1), s)
 
 
 TEXT_MATTERS = {"SAST-ANY-001"}  # a card number is a problem wherever it is written
