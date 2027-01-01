@@ -27,6 +27,8 @@ jobs:
       - name: Start it again after an update
         working-directory: product
         run: python ../.github/scripts/try_demo.py --again
+      - name: Add Gitleaks, to test with the real tool
+        run: ${{ runner.os == 'Windows' && 'choco install gitleaks -y --no-progress' || 'brew install gitleaks' }}
       - name: Run the automated tests
         working-directory: product/backend
         shell: bash

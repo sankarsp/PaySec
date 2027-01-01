@@ -44,6 +44,7 @@ try:
     print("version", version, "|", s["status"], s["error"], "|", s["summary"].get("counts"), "|", s["engines"])
     print("--- start file said ---\n" + text[-1500:])
     assert s["status"] == "done" and s["summary"]["counts"]["critical"] >= 20, "the sample app should give at least 20 criticals"
+    assert s["engines"]["semgrep"].startswith("ok"), "Semgrep was installed but not used"
     assert "Installing this version" in text, "the start file did not install this version"
 finally:
     subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)] if WIN else ["pkill", "-f", "paysec serve"], capture_output=True)

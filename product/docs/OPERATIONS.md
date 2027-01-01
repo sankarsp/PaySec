@@ -78,6 +78,10 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.5.1 to 1.5.2
+
+No database change. Files whose name starts with a dot (`.env`, `.github`) are now named correctly in Semgrep, Trivy and Gitleaks results, so those few findings come back once as new. On Windows, `start-demo.bat` installs updates after a `git pull`, and results no longer count some problems twice. On a Mac, Semgrep in PaySec's own folder is always found.
+
 ## Upgrading from 1.5.0 to 1.5.1
 
 No database change. Website findings are rated more fairly, so totals can differ:
