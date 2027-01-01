@@ -29,7 +29,7 @@ from .engine import ALL_CHECKS, to_sarif
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.5.3"
+VERSION = "1.5.4"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -337,7 +337,7 @@ def set_access(aid: int, body: AccessIn, u=Depends(can_give_access), db=Depends(
 
 # ---------------- scans ----------------
 class ScanIn(BaseModel):
-    application_id: int
+    application_id: int | None = None  # left out: the application is named after what is scanned
     kind: str  # path | url | sample
     target: str = ""
     checks: list[str] = ALL_CHECKS
@@ -354,9 +354,50 @@ def scan_out(s: D.Scan):
             "components": len(s.sbom.get("components", [])) if s.sbom else 0}
 
 
+def _names(kind: str, target: str) -> list[str]:
+    """What to call the application, shortest first. The longer one is used if the short one already means something else."""
+    if kind == "sample":
+        return ["SamplePay"]
+    if kind == "url":
+        x = urlsplit(target)
+        return [(x.hostname or target).removeprefix("www.") + (f":{x.port}" if x.port and x.port not in (80, 443) else "")]
+    parts = [x for x in re.sub(r"^https?://[^/]+/", "", target.strip().replace("\\", "/")).split("/") if x]
+    parts = [re.sub(r"\.(git|zip)$", "", x, flags=re.I) if i == len(parts) - 1 else x for i, x in enumerate(parts)] or ["Scan"]
+    return [parts[-1][:200]] + (["/".join(parts[-2:])[:200]] if len(parts) > 1 else [])
+
+
+def _same_thing(kind: str, a: str, b: str) -> bool:
+    if kind == "url":  # any page of one site
+        return _names("url", a) == _names("url", b)
+    tidy = lambda t: re.sub(r"\.git$", "", t.strip().rstrip("/"), flags=re.I).lower()
+    return tidy(a) == tidy(b)
+
+
+def _application_for(db, u, kind: str, target: str) -> int:
+    """Finds the application this repository, site or folder was scanned under before, or adds one with its name."""
+    seen = auth.visible_apps(db, u)
+    mine = [a for a in db.query(D.Application).order_by(D.Application.id) if seen is None or a.id in seen]
+    names = _names(kind, target)
+    for name in names:
+        for a in (x for x in mine if x.name.lower() == name.lower()):
+            before = [x.target for x in db.query(D.Scan).filter(D.Scan.application_id == a.id, D.Scan.kind == kind)]
+            if kind in ("sample", "upload") or not before or any(_same_thing(kind, t, target) for t in before):
+                return a.id
+    taken = {x.name.lower() for x in mine}
+    name = next((n for n in names if n.lower() not in taken), f"{names[-1]} ({len(taken) + 1})")
+    a = D.Application(name=name, description=f"Added by a scan of {target}"[:500], triage={}, tier=triage.tier({})[0])
+    db.add(a)
+    db.flush()
+    db.add(D.AppAccess(application_id=a.id, user_id=u.id, given_by=u.username))
+    D.audit(db, u.username, "application_created", f"{name} (named after the scan)")
+    return a.id
+
+
 def _new_scan(db, u, body: ScanIn, target: str):
     if not body.confirm_authorised:
         raise HTTPException(400, "Written authorisation from the system owner is required before scanning.")
+    if not body.application_id:
+        body.application_id = _application_for(db, u, body.kind, body.target or target)
     auth.check_app(db, u, body.application_id)
     checks = [c for c in body.checks if c in ALL_CHECKS] or ALL_CHECKS
     s = D.Scan(application_id=body.application_id, kind=body.kind, target=target, checks=checks if body.kind != "url" else ["https"],
@@ -403,7 +444,7 @@ def create_scan(body: ScanIn, u=Depends(require("pentester")), db=Depends(get_db
 
 
 @app.post("/api/scans/upload")
-async def upload_scan(application_id: int = Form(...), authorised_by: str = Form(...), authorisation_ref: str = Form(...),
+async def upload_scan(application_id: int = Form(0), authorised_by: str = Form(...), authorisation_ref: str = Form(...),
                       confirm_authorised: bool = Form(...), checks: str = Form(",".join(ALL_CHECKS)), file: UploadFile = File(...),
                       u=Depends(require("pentester")), db=Depends(get_db)):
     if not (file.filename or "").lower().endswith(".zip"):

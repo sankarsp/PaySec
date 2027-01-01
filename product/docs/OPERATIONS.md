@@ -78,6 +78,10 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.5.3 to 1.5.4
+
+No database change. A scan is now filed under, and its report titled with, the name of what was scanned: the repository, website, folder or zip file. The application is added automatically the first time and re-used after that. You can still choose another application. Scans already done keep their name.
+
 ## Upgrading from 1.5.2 to 1.5.3
 
 No database change. With single sign-on, a person who is in both an Admin group and a review group in your directory now gets the review roles only, and the audit log says so. Check that at least one person is only in the Admin group.
