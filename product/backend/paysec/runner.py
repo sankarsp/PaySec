@@ -84,7 +84,7 @@ def _suppressions(db, app_id):
     return {s.fingerprint: s.code_hash for s in db.query(D.Suppression).filter_by(application_id=app_id, active=True)}
 
 
-def _ingest(db, scan: D.Scan, projects: list[dict], suppressed: list[dict], seconds: float):
+def _ingest(db, scan: D.Scan, projects: list[dict], suppressed: list[dict], seconds: float, more: dict | None = None):
     supp_meta = {s.fingerprint: s.reason for s in db.query(D.Suppression).filter_by(application_id=scan.application_id, active=True)}
     comps_all = []
     order = []
@@ -104,6 +104,8 @@ def _ingest(db, scan: D.Scan, projects: list[dict], suppressed: list[dict], seco
                     "engines": engine.summarise_engines([type("P", (), {"engines": p.get("engines", {})}) for p in projects]),
                     "suppressed": [{"title": f["title"], "project": f["project"], "file": f["file"], "line": f["line"],
                                     "reason": supp_meta.get(f["fingerprint"], "Approved false positive")} for f in suppressed]}
+    if more:  # saved together with "done", so a finished scan is always complete
+        scan.summary = {**scan.summary, **more}
     if comps_all:
         scan.sbom = sca.sbom(scan.application.name, comps_all)
     scan.status, scan.progress, scan.finished_at = "done", "Finished", D.now()
@@ -129,9 +131,7 @@ def run_scan(scan_id: int):
                 hint = " If the site has no encryption, enter it with http:// instead." if scan.target.startswith("https://") else ""
                 raise web.NotReached(f"The site could not be read, so the checks were not completed. {missed.snippet}.{hint}")
             projects = [{"name": scan.target, "types": ["Live URL"], "files_scanned": 0, "components": [], "findings": [f.to_dict() for f in fs]}]
-            _ingest(db, scan, projects, [], 0)
-            scan.summary = {**scan.summary, "coverage": web.coverage(scan.target, fs)}
-            db.commit()
+            _ingest(db, scan, projects, [], 0, {"coverage": web.coverage(scan.target, fs)})
             return
         path = scan.target
         if scan.kind == "upload":
