@@ -20,7 +20,7 @@ About an hour, including loading the sample app.
 4. **Start:** `docker compose up -d --build`, then `docker compose ps`. All services should be healthy.
 5. **Licence:** `docker compose cp licence.json app:/data/licence.json`, then `docker compose restart app`.
 6. **Sign in** at `http://<server>:8080` as `admin` with your admin password. Under **Settings**, add people and roles, or configure SSO.
-7. **Sample app first:** sign in as a Pen tester → **New scan** → **Sample app**. Walk one finding through the full sign-off to confirm everything works.
+7. **Sample app first:** sign in as a Security tester → **New scan** → **Sample app**. Walk one finding through the full sign-off to confirm everything works.
 8. **Your code:** put a copy (or a read-only mount) of the repositories under `PAYSEC_SCAN_SOURCE`, then scan `/scan/<folder>`.
 
 ## Scan engines and air-gapped networks

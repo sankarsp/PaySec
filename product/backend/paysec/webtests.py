@@ -1,4 +1,4 @@
-"""The web and API test checklist: 31 attack types a Pen tester works through by hand for each application.
+"""The web and API test checklist: 31 attack types a Security tester works through by hand for each application.
 
 The topic names follow the Web Security Academy's public topic list (https://portswigger.net/web-security/all-topics).
 The wording is PaySec's own, and PaySec Review is not connected with PortSwigger. `rules` are the code or live checks

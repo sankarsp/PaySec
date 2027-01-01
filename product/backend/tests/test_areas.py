@@ -57,4 +57,4 @@ def test_finding_by_hand_gets_the_full_sign_off_and_survives_a_new_scan():
         do("sree", "retest_pass"), do("tiso", "tiso_approve"), do("itao", "itao_close")
         assert do("ciso", "ciso_close")["status"] == "closed"
         login(c, "ciso")
-        assert bad() == 403  # only a pen tester can add one
+        assert bad() == 403  # only a security tester can add one

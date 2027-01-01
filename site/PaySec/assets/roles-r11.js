@@ -6,7 +6,7 @@
    + '.rl-card{border:1px solid #e3e8f0;border-radius:10px;padding:12px}.rl-card b{display:block;font-size:22px;margin:6px 0 2px}'
    + '.rl-card span{font-size:12px;color:#5b6b80}.rl-note{font-size:13px;color:#5b6b80;margin-top:8px}';
   var chip = function(k,t){return '<span class="rl-chip '+k+'">'+t+'</span>';};
-  var PT=chip('pt','Pen tester'),DEV=chip('dev','Dev'),TISO=chip('tiso','TISO'),ITAO=chip('itao','ITAO'),ISO=chip('iso','ISO'),CISO=chip('ciso','CISO');
+  var PT=chip('pt','Security tester'),DEV=chip('dev','Dev'),TISO=chip('tiso','TISO'),ITAO=chip('itao','ITAO'),ISO=chip('iso','ISO'),CISO=chip('ciso','CISO');
   var html = ''
   + '<div id="s-roles" class="secnum"><span class="n">6</span><h2>Roles &amp; sign-off</h2></div>'
   + '<p class="lead">The same report, seen by each role. Six people share the sign-off, no one can sign two steps of the same finding, and the CISO does the final audit of every critical and high. Names below are fictional.</p>'
@@ -49,7 +49,7 @@
   +  '<tr><td>The Dev who submits a fix cannot re-test it</td><td class="muted">Nobody marks their own work as passed</td></tr>'
   +  '<tr><td>The TISO who approves a fix cannot also close it</td><td class="muted">Approval and closure are separate decisions</td></tr>'
   +  '<tr><td>A risk acceptance needs TISO, ITAO and ISO — three different people</td><td class="muted">No single person can make a risk disappear</td></tr>'
-  +  '<tr><td>A false positive needs the Pen tester\'s evidence and TISO approval; a Critical also needs the ISO</td><td class="muted">No one can wave away a scanner alert on their own</td></tr>'
+  +  '<tr><td>A false positive needs the Security tester\'s evidence and TISO approval; a Critical also needs the ISO</td><td class="muted">No one can wave away a scanner alert on their own</td></tr>'
   +  '<tr><td>Admins cannot hold a review role</td><td class="muted">Whoever manages the tool cannot sign findings off</td></tr>'
   +  '<tr><td>Every sign-off is written to a tamper-evident audit log</td><td class="muted">Auditors can verify the trail has not been changed</td></tr>'
   + '</tbody></table>'
