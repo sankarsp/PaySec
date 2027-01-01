@@ -49,6 +49,7 @@ resource "aws_secretsmanager_secret_version" "env" {
     PAYSEC_ADMIN_PASSWORD = random_password.admin.result
     PAYSEC_BIND           = "0.0.0.0"
     PAYSEC_SECURE_COOKIE  = "1"
+    PAYSEC_PROXY_HOPS     = "1" # the load balancer, so the audit log shows the person's own address
     PAYSEC_DEMO           = var.demo_mode ? "1" : "0"
     PAYSEC_SCAN_SOURCE    = "/srv/code-to-scan"
   }, var.extra_env))

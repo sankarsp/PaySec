@@ -3,7 +3,7 @@ import { PieChart, Pie, Cell, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, 
 import { api, SEVS, SEV_COL, ROLE_LABEL, CHECK_LABEL, ACTION_UI, fmt, day } from "./api.js";
 
 const Sev = ({ s }) => <span className={"sev " + s}>{s}</span>;
-const ENGINE_NAME = { manual: "Hands-on testing", paysec: "PaySec rules", semgrep: "Semgrep", trivy: "Trivy", gitleaks: "Gitleaks" };
+const ENGINE_NAME = { manual: "Hands-on testing", paysec: "PaySec rules", semgrep: "Semgrep", trivy: "Trivy", gitleaks: "Gitleaks", nessus: "Nessus", nmap: "Nmap" };
 const EngineTag = ({ e, dataflow }) => <span className="pill" title={dataflow ? "Traced from where input enters to where it is dangerous" : ""}>{ENGINE_NAME[e] || e}{dataflow ? " · data-flow" : ""}</span>;
 const EngineLine = ({ engines }) => !engines || !Object.keys(engines).length ? null : (
   <div className="small muted" style={{ margin: "6px 0" }}>Engines: PaySec rules · {Object.entries(engines).map(([k, v]) => `${ENGINE_NAME[k] || k} ${v.startsWith("ok") ? "✓" : "— " + v}`).join(" · ")}</div>);
@@ -165,6 +165,17 @@ function Coverage({ c }) {
     <p className="muted">Few or no findings here does not mean the site is secure. Scan its code, and test the rest by hand.</p></div>);
 }
 
+/* What came in from a Nessus or Nmap file. */
+function ImportResult({ r }) {
+  const line = (n, one, many) => n > 0 && <li key={one}><b>{n}</b> {n === 1 ? one : many}</li>;
+  return (<div data-testid="import-result"><p className="ok"><b>Imported.</b> {ENGINE_NAME[r.tool]} results for {r.hosts} {r.hosts === 1 ? "machine" : "machines"}, from {r.file}.</p>
+    <ul>{line(r.added, "new finding", "new findings")}{line(r.known, "finding was already here. Its progress is kept", "findings were already here. Their progress is kept")}
+      {line(r.back, "problem was closed but is back", "problems were closed but are back")}
+      {line(r.not_seen, "earlier finding was not seen this time. Re-test it", "earlier findings were not seen this time. Re-test them")}
+      {line(r.info, r.tool === "nmap" ? "other open port, not a problem by itself" : "note for information only, left out", r.tool === "nmap" ? "other open ports, not a problem by themselves" : "notes for information only, left out")}</ul>
+    <p className="muted">These results cover only what {ENGINE_NAME[r.tool]} was told to check, from the place it ran. The file itself is not kept.</p></div>);
+}
+
 /* ------------------------------ New scan ------------------------------ */
 export function NewScan({ me, go, param, say }) {
   const [apps] = useLoad(() => api("/applications"));
@@ -189,7 +200,12 @@ export function NewScan({ me, go, param, say }) {
     setErr("");
     try {
       let s;
-      if (kind === "upload") {
+      if (kind === "network") {
+        const fd = new FormData();
+        fd.append("application_id", appId); fd.append("authorised_by", auth.authorised_by); fd.append("authorisation_ref", auth.authorisation_ref);
+        fd.append("confirm_authorised", auth.confirm_authorised); fd.append("file", file);
+        s = await api("/network-import", { method: "POST", body: fd });
+      } else if (kind === "upload") {
         const fd = new FormData();
         fd.append("application_id", appId); fd.append("authorised_by", auth.authorised_by); fd.append("authorisation_ref", auth.authorisation_ref);
         fd.append("confirm_authorised", auth.confirm_authorised); fd.append("checks", checks.join(",")); fd.append("file", file);
@@ -201,10 +217,10 @@ export function NewScan({ me, go, param, say }) {
   if (scan) {
     const c = scan.summary?.counts;
     return (<div className="card" style={{ maxWidth: 720 }}>
-      <h3>Scan #{scan.id} · {scan.application}</h3><p className="muted mono">{scan.target}</p>
+      <h3>{scan.kind === "network" ? "Network results" : `Scan #${scan.id}`} · {scan.application}</h3><p className="muted mono">{scan.target}</p>
       {scan.status === "failed" ? <div className="err">Scan failed: {scan.error}</div> : scan.status !== "done" ? (<>
         <div className="progress"><div /></div><p className="muted">{scan.progress || "Starting…"}</p></>) : (<>
-        {scan.summary.coverage ? <Coverage c={scan.summary.coverage} /> : <p className="ok"><b>Finished.</b> {scan.summary.projects.length} projects, {scan.summary.projects.reduce((a, p) => a + p.files, 0)} files in {scan.summary.seconds}s.
+        {scan.summary.last_import ? <ImportResult r={scan.summary.last_import} /> : scan.summary.coverage ? <Coverage c={scan.summary.coverage} /> : <p className="ok"><b>Finished.</b> {scan.summary.projects.length} projects, {scan.summary.projects.reduce((a, p) => a + p.files, 0)} files in {scan.summary.seconds}s.
           {scan.summary.suppressed?.length > 0 && ` ${scan.summary.suppressed.length} known false positives suppressed (code unchanged).`}</p>}
         <EngineLine engines={scan.summary.engines} />
         <div className="grid g4" style={{ margin: "12px 0" }}>{SEVS.map((s) => <div key={s} className="card kpi" style={{ borderTop: `3px solid ${SEV_COL[s]}` }}><b>{c[s]}</b><span>{s}</span></div>)}</div>
@@ -213,13 +229,13 @@ export function NewScan({ me, go, param, say }) {
     </div>);
   }
   const ok = appId && auth.authorised_by.length > 2 && auth.authorisation_ref.length > 1 && auth.confirm_authorised && checks.length &&
-    (kind === "sample" || (kind === "upload" ? file : target));
+    (kind === "sample" || (["upload", "network"].includes(kind) ? file : target));
   return (<div className="grid g2" style={{ alignItems: "start" }}>
     <div className="card">
       <h3>1. What to scan</h3>
       <label>Application</label><select value={appId} onChange={(e) => setAppId(e.target.value)}>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-      <div className="tabs" style={{ marginTop: 14 }}>{[["sample", "Sample app"], ["path", "Drive or folder"], ["git", "Git repository"], ["upload", "Upload code (.zip)"], ["url", "Live URL / API"]].map(([k, l]) =>
-        <button key={k} className={"tab" + (kind === k ? " on" : "")} onClick={() => setKind(k)}>{l}</button>)}</div>
+      <div className="tabs" style={{ marginTop: 14 }}>{[["sample", "Sample app"], ["path", "Drive or folder"], ["git", "Git repository"], ["upload", "Upload code (.zip)"], ["url", "Live URL / API"], ["network", "Network results"]].map(([k, l]) =>
+        <button key={k} className={"tab" + (kind === k ? " on" : "")} onClick={() => { setKind(k); setFile(null); setErr(""); }}>{l}</button>)}</div>
       {kind === "sample" && <p className="muted">SamplePay is a deliberately vulnerable estate (payments API, mobile wallet, website) built into the product. Safe to scan anywhere.</p>}
       {kind === "path" && <><label>Folder on the PaySec server (e.g. a mounted share)</label><input className="mono" placeholder="/scan/projects or D:\Projects" value={target} onChange={(e) => setTarget(e.target.value)} />
         <p className="muted small">Every project inside is found automatically: Git repos, Node, Python, Java, Go, containers, Terraform, Android and iOS.</p></>}
@@ -228,14 +244,18 @@ export function NewScan({ me, go, param, say }) {
       {kind === "upload" && <><label>Code archive</label><input type="file" accept=".zip" onChange={(e) => setFile(e.target.files[0])} /><p className="muted small">Stays on this server. Nothing is sent anywhere.</p></>}
       {kind === "url" && <><label>URL you are authorised to test</label><input className="mono" placeholder="https://api.staging.bank.internal" value={target} onChange={(e) => setTarget(e.target.value)} />
         <p className="muted small"><b>Checks this one page only:</b> encryption, certificate, security headers, cookies and CORS. It does not follow links, fill in forms or look for SQL injection. For those, scan the code and test by hand.</p></>}
-      {kind !== "url" && <><h3 style={{ marginTop: 18 }}>2. Checks</h3><div className="checks">{Object.entries(CHECK_LABEL).map(([k, l]) => (
+      {kind === "network" && <><label htmlFor="net-file">Results file from Nessus or Nmap</label><input id="net-file" type="file" accept=".nessus,.xml" onChange={(e) => setFile(e.target.files[0])} />
+        <p className="muted small"><b>PaySec does not scan the network itself.</b> It brings in results from the tool you already use, so each problem gets a deadline, an owner and sign-off.</p>
+        <ul className="muted small"><li><b>Nessus:</b> open the scan, then Export, then Nessus (.nessus).</li><li><b>Nmap:</b> add <span className="mono">-sV -oX results.xml</span> to your command.</li></ul>
+        <p className="muted small">Import again after fixes. Work in progress is kept.</p></>}
+      {!["url", "network"].includes(kind) && <><h3 style={{ marginTop: 18 }}>2. Checks</h3><div className="checks">{Object.entries(CHECK_LABEL).map(([k, l]) => (
         <label key={k}><input type="checkbox" checked={checks.includes(k)} onChange={(e) => setChecks(e.target.checked ? [...checks, k] : checks.filter((x) => x !== k))} /><span><b>{l}</b><span className="muted small covers">{(settings?.areas || []).filter((a) => a.check === k).map((a) => a.name).join(", ")}</span></span></label>))}</div></>}
       {settings && <details className="areas"><summary>All {settings.areas.length} review areas, and how each is covered</summary>
         <table><tbody>{settings.areas.map((a) => <tr key={a.name}><td><b>{a.name}</b></td><td>{a.how === "automated" ? (a.check === "url" ? "Automated · Live URL" : "Automated") : "By hand"}</td><td className="muted small">{a.covers}</td></tr>)}</tbody></table>
         <p className="muted small">Areas tested by hand: open <b>Findings</b> and choose <b>Add a finding by hand</b>. It gets the same deadlines and sign-off.</p></details>}
     </div>
     <div className="card" data-tour="scan-auth">
-      <h3>{kind === "url" ? "2" : "3"}. Written authorisation</h3>
+      <h3>{["url", "network"].includes(kind) ? "2" : "3"}. Written authorisation</h3>
       <p className="muted small">PaySec Review records the system owner's authorisation with every scan. It does not replace it.</p>
       <label>Authorised by (system owner)</label><input value={auth.authorised_by} onChange={(e) => setAuth({ ...auth, authorised_by: e.target.value })} placeholder="Name, title" />
       <label>Authorisation reference</label><input value={auth.authorisation_ref} onChange={(e) => setAuth({ ...auth, authorisation_ref: e.target.value })} placeholder="Change, ticket or email reference" />
@@ -243,7 +263,7 @@ export function NewScan({ me, go, param, say }) {
       <label className="q" style={{ fontWeight: 400 }}><input type="checkbox" checked={auth.confirm_authorised} onChange={(e) => setAuth({ ...auth, confirm_authorised: e.target.checked })} />
         I confirm I hold written authorisation from the system owner for this scan and scope.</label>
       {err && <div className="err">{err}</div>}
-      <button className="btn gold" style={{ marginTop: 14 }} disabled={!ok} onClick={start}>Run security scan</button>
+      <button className="btn gold" style={{ marginTop: 14 }} disabled={!ok} onClick={start}>{kind === "network" ? "Import results" : "Run security scan"}</button>
     </div>
   </div>);
 }
@@ -272,7 +292,7 @@ export function Findings({ me, param, say, refreshQueue }) {
     {form}
     {add && <div className="row" style={{ marginBottom: 12 }}><span className="muted">Found something a scanner can't, such as a 2FA or mainframe issue?</span><div style={{ flex: 1 }} />{add}</div>}
     <div className="filters">
-      <select value={f.scan_id} onChange={(e) => setF({ ...f, scan_id: e.target.value })}>{scans.map((s) => <option key={s.id} value={s.id}>{s.kind === "manual" ? `Added by hand · ${s.application}` : `Scan #${s.id} · ${s.application} · ${s.status}`}</option>)}</select>
+      <select value={f.scan_id} onChange={(e) => setF({ ...f, scan_id: e.target.value })}>{scans.map((s) => <option key={s.id} value={s.id}>{s.kind === "manual" ? `Added by hand · ${s.application}` : s.kind === "network" ? `Network results · ${s.application}` : `Scan #${s.id} · ${s.application} · ${s.status}`}</option>)}</select>
       <select value={f.severity} onChange={(e) => setF({ ...f, severity: e.target.value })}><option value="">All severities</option>{SEVS.map((s) => <option key={s}>{s}</option>)}</select>
       <select value={f.area} onChange={(e) => setF({ ...f, area: e.target.value })}><option value="">All areas</option>{["SAST", "Passwords", "Third-party", "Cloud", "Container", "GitHub", "Mobile", "HTTPS", ...areas].filter((v, i, a) => a.indexOf(v) === i).map((a) => <option key={a}>{a}</option>)}</select>
       <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">All statuses</option><option value="open">Open in workflow</option><option value="overdue">Overdue</option><option value="itao_signed">Awaiting CISO final audit</option><option value="risk_accepted">Risk accepted</option><option value="new">Awaiting review</option><option value="closed">Closed</option><option value="dismissed">Dismissed</option></select>
@@ -407,7 +427,7 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
       <div className="row"><Sev s={f.severity} /><span className="pill">{f.area}</span>{f.cwe && <span className="pill">{f.cwe}</span>}<span className="muted small">#{f.id} · {f.rule_id}</span><div style={{ flex: 1 }} /><button className="btn ghost sm" onClick={onClose}>Close</button></div>
       <h2>{f.title}</h2>
       <div className="mono muted">{f.project} / {f.file}{f.line ? ":" + f.line : ""}</div>
-      <div className="row small" style={{ marginTop: 6 }} data-tour="drawer-found"><span className="muted">Found by</span><EngineTag e={f.extra?.engine || "paysec"} dataflow={f.extra?.dataflow} />
+      <div className="row small" style={{ marginTop: 6 }} data-tour="drawer-found"><span className="muted">Found by</span><EngineTag e={f.extra?.engine || "paysec"} dataflow={f.extra?.dataflow} />{f.extra?.not_seen && <span className="pill">Not seen in the import on {f.extra.not_seen}. Re-test it</span>}{f.extra?.came_back_from && <span className="pill">Back again. Closed before as #{f.extra.came_back_from}</span>}
         {(f.extra?.confirmed_by || []).map((e) => <span key={e} className="row small"><span className="muted">· confirmed by</span><EngineTag e={e} /></span>)}</div>
       <div className="code" style={{ marginTop: 10 }}>{f.snippet}</div>
       <div className="explain" data-tour="drawer-explain">{f.meaning && <div><b>What it means</b>{f.meaning}</div>}<div><b>Real impact if it goes wrong</b>{f.impact || "—"}</div></div>
@@ -535,8 +555,10 @@ export function Settings({ me, say }) {
 /* ------------------------------ Audit ------------------------------ */
 export function Audit({ me }) {
   const [rows, , err] = useLoad(() => api("/audit"));
+  const [set] = useLoad(() => api("/settings"));
+  const ipDays = set?.ip_days ?? 90;
   if (err) return <div className="card">The audit log is available to the TISO, ISO, ITAO, CISO and Admin.</div>;
   if (!rows) return <Loading />;
-  return (<div className="card" style={{ padding: 0 }}><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead><tbody>
-    {rows.map((r, i) => <tr key={i}><td>{fmt(r.at)}</td><td>{r.user}</td><td>{r.action}</td><td className="mono">{r.detail}</td></tr>)}</tbody></table></div>);
+  return (<><p className="muted small">"From" is the address of the computer used. It is kept only for sign-ins and actions in PaySec, and removed {ipDays > 0 ? `after ${ipDays} days` : "straight away"}.</p><div className="card" style={{ padding: 0 }}><table><thead><tr><th>When</th><th>Who</th><th>From</th><th>Action</th><th>Detail</th></tr></thead><tbody>
+    {rows.map((r, i) => <tr key={i}><td>{fmt(r.at)}</td><td>{r.user}</td><td className="mono" style={{ whiteSpace: "nowrap", wordBreak: "normal" }}>{r.ip || "—"}</td><td>{r.action}</td><td className="mono">{r.detail}</td></tr>)}</tbody></table></div></>);
 }

@@ -36,7 +36,7 @@ Until the database is loaded, Trivy still checks infrastructure files, and the b
 
 ## TLS
 
-Put the app behind your standard reverse proxy or load balancer (TLS 1.2+), and keep `PAYSEC_SECURE_COOKIE=1`.
+Put the app behind your standard reverse proxy or load balancer (TLS 1.2+), and keep `PAYSEC_SECURE_COOKIE=1`. Set `PAYSEC_PROXY_HOPS` to the number of proxies in front (usually `1`), so the audit log shows each person's own address. Use `0` if there is none.
 
 ## Single sign-on
 

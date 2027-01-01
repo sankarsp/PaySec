@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine, inspect
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 DATA_DIR = os.environ.get("PAYSEC_DATA", os.path.expanduser("~/.paysec"))
@@ -165,11 +166,15 @@ class AuditLog(Base):
     user: Mapped[str] = mapped_column(String(200))
     action: Mapped[str] = mapped_column(String(100))
     detail: Mapped[str] = mapped_column(Text, default="")
+    ip: Mapped[str] = mapped_column(String(45), default="", server_default="")
 
 
 def init_db():
     upgrading = inspect(engine).has_table("applications") and not inspect(engine).has_table("application_access")
     Base.metadata.create_all(engine)
+    if "ip" not in {c["name"] for c in inspect(engine).get_columns("audit_log")}:  # from before 1.5.0
+        with engine.begin() as con:
+            con.execute(text("ALTER TABLE audit_log ADD COLUMN ip VARCHAR(45) NOT NULL DEFAULT ''"))
     if upgrading:  # from before 1.2.0: keep access for people who already worked on an application
         with SessionLocal() as db:
             pairs = set(db.query(Scan.application_id, Scan.started_by).distinct())
@@ -180,5 +185,16 @@ def init_db():
             db.commit()
 
 
+IP_DAYS = int(os.environ.get("PAYSEC_IP_DAYS", "90"))  # 0 means addresses are never recorded
+current_ip: ContextVar[str] = ContextVar("current_ip", default="")  # set for each web request
+
+
 def audit(db, user: str, action: str, detail: str = ""):
-    db.add(AuditLog(user=user, action=action, detail=detail[:4000]))
+    db.add(AuditLog(user=user, action=action, detail=detail[:4000], ip=current_ip.get() if IP_DAYS > 0 else ""))
+
+
+def forget_old_ips(db) -> int:
+    """The log entry stays. Only the address is removed, because it can be personal data."""
+    n = db.query(AuditLog).filter(AuditLog.ip != "", AuditLog.at < now() - timedelta(days=max(IP_DAYS, 0))).update({"ip": ""}, synchronize_session=False)
+    db.commit()
+    return n

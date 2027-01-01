@@ -21,7 +21,7 @@ AREAS = [
     ("2FA", HAND, "", "Skipping, guessing or re-using sign-in and approval codes"),
     ("Data localization", HAND, "", "Whether payment data stays in the country it must stay in"),
     ("Runtime", HAND, "", "Protection and alerts while the app is running"),
-    ("On-prem", HAND, "", "Servers, message queues and batch hosts in the data centre"),
+    ("On-prem", HAND, "", "Servers, networks, message queues and batch hosts. Nessus and Nmap results can be imported"),
     ("Legacy", HAND, "", "Mainframe, batch jobs, SFTP and old gateways"),
 ]
 NAMES = [a[0] for a in AREAS]
