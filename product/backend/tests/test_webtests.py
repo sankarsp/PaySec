@@ -31,7 +31,7 @@ def test_checklist_is_complete_and_points_to_real_rules():
     assert len(webtests.TOPICS) == 31 and len(webtests.KEYS) == 31
     from pathlib import Path
     from paysec.scanners import external, web
-    known = {r.id for r in rules.SAST} | {"SG-" + x.split("paysec.")[1].strip() for x in (external.RULES_DIR / "paysec-taint.yml").read_text().splitlines() if "- id: paysec." in x}
+    known = {r.id for r in rules.SAST} | {"SG-" + x.split("paysec.")[1].strip() for y in external.RULES_DIR.glob("*.yml") for x in y.read_text().splitlines() if "- id: paysec." in x}
     src = Path(web.__file__).read_text()
     for t in webtests.TOPICS:
         for r in t[4]:

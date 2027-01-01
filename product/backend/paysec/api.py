@@ -29,7 +29,7 @@ from .engine import ALL_CHECKS, to_sarif
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -145,10 +145,18 @@ class LoginIn(BaseModel):
     password: str
 
 
+def _demo_people(db) -> list[dict]:
+    """Demo only: everyone who can sign in, the built-in people first. Outside the demo the sign-in page never lists anyone."""
+    order = [x[0] for x in DEMO_USERS]
+    people = [x for x in db.query(D.User).filter(D.User.active.is_(True)).order_by(D.User.id) if x.roles]
+    people.sort(key=lambda x: order.index(x.username) if x.username in order else len(order))
+    return [{"username": x.username, "name": x.name, "role": x.roles[0]} for x in people]
+
+
 @app.get("/api/auth/config")
-def auth_config():
+def auth_config(db=Depends(get_db)):
     return {"sso": auth.oidc_enabled(), "sso_name": auth.OIDC["name"], "demo": DEMO,
-            "demo_users": [{"username": u, "name": n, "role": r[0]} for u, n, r in DEMO_USERS] if DEMO else []}
+            "demo_users": _demo_people(db) if DEMO else []}
 
 
 @app.post("/api/auth/login")
@@ -172,6 +180,8 @@ def demo_switch(body: dict, response: Response, db=Depends(get_db)):
     u = db.query(D.User).filter_by(username=body.get("username")).first()
     if not u:
         raise HTTPException(404)
+    if not u.active:
+        raise HTTPException(400, f"{u.name}'s access was removed. An Admin can give it back under Settings.")
     _cookie(response, auth.new_session(db, u))
     D.audit(db, u.username, "login", "demo: switched person")
     db.commit()
@@ -214,6 +224,10 @@ def oidc_callback(request: Request, code: str, state: str, db=Depends(get_db)):
         db.add(u)
     else:
         u.roles, u.name = info["roles"], info["name"]
+    if u.active is False:
+        D.audit(db, u.username, "login_refused", "access removed")
+        db.commit()
+        raise HTTPException(403, "Your access to PaySec was removed. Ask an Admin.")
     db.commit()
     r = RedirectResponse("/")
     _cookie(r, auth.new_session(db, u))
@@ -574,11 +588,19 @@ class ManualIn(BaseModel):
 
 def web_tests(db, application_id: int) -> list[dict]:
     rows = {r.topic: r for r in db.query(D.WebTest).filter_by(application_id=application_id)}
+    # What the scans already found for each test, still open. A help for the tester, never a result.
+    last, by_rule = latest_scan(db, application_id), defaultdict(list)
+    if last:
+        for f in db.query(D.Finding).filter(D.Finding.scan_id.in_(with_manual(db, last)), D.Finding.status.notin_(("closed", "dismissed"))).order_by(D.Finding.id):
+            by_rule[f.rule_id].append(f)
+    code_scanned = bool(last) and last.kind not in SIDE
     out = []
     for t in webtests.as_dicts():
         r = rows.get(t["key"])
         st = r.status if r else "todo"
-        out.append({**t, "status": st, "status_label": webtests.STATUSES[st], "note": r.note if r else "", "tester": r.tester if r else "",
+        found = [f for rule in webtests.KEYS[t["key"]][4] for f in by_rule.get(rule, [])]
+        out.append({**t, "found": len(found), "found_first": [{"id": f.id, "scan_id": f.scan_id, "title": f.title, "file": f.file, "line": f.line} for f in found[:5]],
+                    "scan_done": code_scanned and t["scanned"], "status": st, "status_label": webtests.STATUSES[st], "note": r.note if r else "", "tester": r.tester if r else "",
                     "authorised_by": r.authorised_by if r else "", "authorisation_ref": r.authorisation_ref if r else "", "at": r.at if r else None})
     return out
 
@@ -892,32 +914,118 @@ def users(u=Depends(require("admin")), db=Depends(get_db)):
     return [user_out(x) for x in db.query(D.User).order_by(D.User.username)]
 
 
+def _check_roles(roles: list[str]) -> list[str]:
+    roles = list(dict.fromkeys(roles))
+    if not roles or any(r not in workflow.ROLES for r in roles):
+        raise HTTPException(400, "Choose at least one role.")
+    if "admin" in roles and set(roles) - {"admin", "viewer"}:
+        raise HTTPException(400, "An Admin can't also have a review role. Whoever manages accounts must not sign findings off.")
+    return roles
+
+
+def _check_password(pw: str):
+    if len(pw) < 12:
+        raise HTTPException(400, "Passwords need at least 12 characters")
+
+
+def _end_sessions(db, uid: int, keep: str = ""):
+    db.query(D.SessionToken).filter(D.SessionToken.user_id == uid, D.SessionToken.token != keep).delete(synchronize_session=False)
+
+
+def _keep_an_admin(db, x: D.User, me: D.User, what: str):
+    if x.id == me.id:
+        raise HTTPException(400, f"You can't {what} yourself. Ask another Admin.")
+    if "admin" in x.roles and not any("admin" in o.roles for o in db.query(D.User).filter(D.User.active.is_(True), D.User.id != x.id)):
+        raise HTTPException(400, "This is the last Admin. Add another one first.")
+
+
 @app.post("/api/users")
 def create_user(body: UserIn, u=Depends(require("admin")), db=Depends(get_db)):
-    if any(r not in workflow.ROLES for r in body.roles):
-        raise HTTPException(400, "Unknown role")
-    if db.query(D.User).filter_by(username=body.username.lower()).first():
+    roles, username = _check_roles(body.roles), body.username.strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._@+-]{1,99}", username):
+        raise HTTPException(400, "Use letters, numbers, dots, dashes or an email address for the username.")
+    if db.query(D.User).filter_by(username=username).first():
         raise HTTPException(409, "Username taken")
-    if body.password and len(body.password) < 12:
-        raise HTTPException(400, "Passwords need at least 12 characters")
-    x = D.User(username=body.username.lower(), name=body.name, email=body.email, roles=body.roles,
-               password_hash=auth.hash_password(body.password) if body.password else "")
+    if body.password:
+        _check_password(body.password)
+    x = D.User(username=username, name=body.name.strip(), email=body.email, roles=roles, password_hash=auth.hash_password(body.password) if body.password else "")
     db.add(x)
-    D.audit(db, u.username, "user_created", f"{x.username} {body.roles}")
+    D.audit(db, u.username, "user_created", f"{x.username} {roles}")
     db.commit()
     return user_out(x)
+
+
+class UserChange(BaseModel):
+    roles: list[str] | None = None
+    active: bool | None = None
+    password: str | None = None
 
 
 @app.patch("/api/users/{uid}")
-def update_user(uid: int, body: dict, u=Depends(require("admin")), db=Depends(get_db)):
+def update_user(uid: int, body: UserChange, u=Depends(require("admin")), db=Depends(get_db)):
     x = db.get(D.User, uid) or _404()
-    if "roles" in body:
-        x.roles = [r for r in body["roles"] if r in workflow.ROLES]
-    if "active" in body:
-        x.active = bool(body["active"])
-    D.audit(db, u.username, "user_updated", f"{x.username} {body}")
+    if body.roles is not None:
+        roles = _check_roles(body.roles)
+        if "admin" not in roles:
+            if "admin" in x.roles:
+                _keep_an_admin(db, x, u, "remove the Admin role from")
+        D.audit(db, u.username, "user_roles_changed", f"{x.username} {x.roles} -> {roles}")
+        x.roles = roles
+    if body.active is not None and body.active != x.active:
+        if not body.active:
+            _keep_an_admin(db, x, u, "remove access from")
+            _end_sessions(db, x.id)
+        x.active = body.active
+        D.audit(db, u.username, "user_access_given_back" if body.active else "user_access_removed", x.username)
+    if body.password is not None:
+        _check_password(body.password)
+        x.password_hash = auth.hash_password(body.password)
+        _end_sessions(db, x.id)
+        D.audit(db, u.username, "user_password_reset", x.username)
     db.commit()
     return user_out(x)
+
+
+@app.delete("/api/users/{uid}")
+def delete_user(uid: int, u=Depends(require("admin")), db=Depends(get_db)):
+    """Only for accounts that never did anything, such as one added by mistake. Anyone who scanned or signed something stays on record."""
+    x = db.get(D.User, uid) or _404()
+    _keep_an_admin(db, x, u, "delete")
+    if (db.query(D.Event).filter_by(user_id=uid).first() or db.query(D.Scan).filter_by(started_by=uid).first()
+            or db.query(D.WebTest).filter_by(tester=x.name).first()):
+        raise HTTPException(409, f"{x.name} has scans or sign-offs on record, so the account can't be deleted. Remove access instead: they can't sign in, and the history stays.")
+    _end_sessions(db, uid)
+    db.query(D.AppAccess).filter_by(user_id=uid).delete(synchronize_session=False)
+    db.delete(x)
+    D.audit(db, u.username, "user_deleted", f"{x.username} {x.roles}")
+    db.commit()
+    return {"ok": True}
+
+
+class PasswordIn(BaseModel):
+    current: str
+    new: str
+
+
+@app.post("/api/me/password")
+def change_my_password(body: PasswordIn, request: Request, u=Depends(current_user), db=Depends(get_db)):
+    if DEMO:
+        raise HTTPException(400, "This is the demo. Everyone's password is the same here, so it can't be changed.")
+    x = db.get(D.User, u.id)
+    if not x.password_hash:
+        raise HTTPException(400, "You sign in with your company account, so change your password there.")
+    if not auth.verify_password(body.current, x.password_hash):
+        D.audit(db, x.username, "password_change_failed")
+        db.commit()
+        raise HTTPException(400, "The current password is wrong.")
+    _check_password(body.new)
+    if body.new == body.current:
+        raise HTTPException(400, "Choose a different password.")
+    x.password_hash = auth.hash_password(body.new)
+    _end_sessions(db, x.id, keep=request.cookies.get("paysec_session", ""))
+    D.audit(db, x.username, "password_changed")
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/settings")

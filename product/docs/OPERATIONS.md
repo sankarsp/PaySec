@@ -78,6 +78,18 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.5.0 to 1.5.1
+
+No database change. Website findings are rated more fairly, so totals can differ:
+
+- **Missing HSTS** is medium, or low if the site is on the list built into browsers ([Chromium's preload list](https://hstspreload.org), BSD licence, as of 31 December 2026; refresh it with `tools/build_hsts_list.py`).
+- **Content-Security-Policy that only reports** is low and named as such.
+- **Cookies** are named, grouped into one finding, and medium only if the name looks like a sign-in cookie. Anti-forgery cookies are not asked to be HttpOnly.
+
+**Web & API tests** now shows what the scans already found for each test.
+
+**People.** Under **Settings**, an Admin can now change roles, reset a password, remove access and give it back. An account can be deleted only if it was never used for a scan or sign-off, so the audit history stays complete. The last Admin can't be removed, and an Admin can't also hold a review role. Everyone with a PaySec password can change it under **Settings**. In the demo, people you add also appear on the sign-in page and in the "Acting as" list. A real installation never lists names there.
+
 ## Upgrading from 1.4.2 to 1.5.0
 
 One column is added to the audit log automatically. New: network results and addresses, above. A website check or network results now show **next to** the newest code scan, instead of replacing it on the Dashboard. Behind a load balancer, set `PAYSEC_PROXY_HOPS`.
