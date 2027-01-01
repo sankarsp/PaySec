@@ -1,0 +1,37 @@
+# Installs and starts the laptop demo on a real Windows computer and a real Mac, then scans the sample app.
+name: Windows and Mac
+on:
+  pull_request:
+    paths: ["product/**", ".github/workflows/windows-mac.yml", ".gitattributes"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  laptop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PAYSEC_NO_BROWSER: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Start the demo the way a person would, and scan the sample app
+        working-directory: product
+        run: python ../.github/scripts/try_demo.py
+      - name: Start it again after an update
+        working-directory: product
+        run: python ../.github/scripts/try_demo.py --again
+      - name: Run the automated tests
+        working-directory: product/backend
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          pip install -q ".[engines,test]"
+          python -m pytest -q tests
