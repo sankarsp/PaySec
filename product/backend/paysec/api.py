@@ -25,13 +25,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import selectinload
 
-from . import areas, auth, carry, db as D, integrations, licence, netguard, network, report, runner, sla, triage, webtests, workflow
+from . import areas, auth, carry, cto, db as D, integrations, licence, netguard, network, report, runner, sla, triage, webtests, workflow
 from .auth import current_user, get_db, require
 from .engine import ALL_CHECKS, to_sarif
+from .scanners.base import hide
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.5.8"
+VERSION = "1.6.0"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -128,6 +129,10 @@ def startup():
     for a in db.query(D.Application):  # the questions changed in 1.5.5; earlier answers are kept and scored again
         if a.tier != (t := triage.label(a.triage)):
             a.tier = t
+    db.commit()
+    for f in db.query(D.Finding):  # before 1.6.0 some examples kept a short password or a card number
+        if f.snippet != (safe := hide(f.snippet)):
+            f.snippet = safe
     db.commit()
     runner.stop_lost_scans(db)
     db.close()
@@ -645,7 +650,7 @@ def finding_out(f: D.Finding, u: D.User | None = None, full=False):
          "engine": (f.extra or {}).get("engine", "paysec"), "confirmed_by": (f.extra or {}).get("confirmed_by", []), "extra": f.extra or {},
          "clock": sla.clock(f)}
     if full:
-        d.update({"snippet": f.snippet, "fix": f.fix, "meaning": f.meaning, "impact": f.impact, "fp_reason": f.fp_reason,
+        d.update({"snippet": hide(f.snippet), "fix": f.fix, "meaning": f.meaning, "impact": f.impact, "fp_reason": f.fp_reason,
                   "fp_evidence": f.fp_evidence, "fingerprint": f.fingerprint, "extra": f.extra,
                   "events": [{"at": e.at, "user": e.user_name, "role": workflow.ROLES.get(e.role, e.role), "action": e.action,
                               "label": workflow.ACTION_LABEL.get(e.action, e.action), "comment": e.comment} for e in f.events],
@@ -981,6 +986,26 @@ def scan_report(sid: int, u=Depends(current_user), db=Depends(get_db)):
     D.audit(db, u.username, "report_generated", f"scan {sid}")
     db.commit()
     return report.render_report(s.application, s, fs, s.summary.get("suppressed", []), evs, web_tests(db, s.application_id))
+
+
+@app.get("/api/reports/cto", response_class=HTMLResponse)
+def cto_report(application_id: int | None = None, u=Depends(current_user), db=Depends(get_db)):
+    """Every application this person may see, or one of them, as it stands now."""
+    if application_id:
+        auth.check_app(db, u, application_id)
+    rows = []
+    for s in current_scans(db, u, application_id):
+        ids = with_manual(db, s)
+        scans = db.query(D.Scan).filter(D.Scan.id.in_(ids)).all()
+        rows.append({"app": s.application, "kinds": {x.kind for x in scans}, "checks": {c for x in scans if x.kind not in SIDE for c in x.checks}, "sample": s.kind == "sample",
+                     "findings": db.query(D.Finding).options(selectinload(D.Finding.events)).filter(D.Finding.scan_id.in_(ids)).all(),
+                     "web": web_tests(db, s.application_id), "risk": triage.result(s.application.triage), "scanned": s.finished_at})
+    if not rows:
+        raise HTTPException(404, "There is no finished scan to report on yet")
+    scope = rows[0]["app"].name if application_id else "All applications"
+    D.audit(db, u.username, "report_generated", f"CTO report: {scope}")
+    db.commit()
+    return cto.render(rows, scope)
 
 
 @app.get("/api/scans/{sid}/board", response_class=HTMLResponse)

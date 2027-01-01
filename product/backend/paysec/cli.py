@@ -18,6 +18,7 @@ def _standalone_report(res, path, authorised_by, ref, board=False) -> str:
     for p in res["projects"]:
         for f in p.findings:
             fid += 1
+            f.snippet = base.hide(f.snippet)
             findings.append(NS(id=fid, events=[], status="new", fp_reason="", fp_evidence="", **{k: getattr(f, k) for k in (
                 "project", "rule_id", "area", "severity", "title", "file", "line", "snippet", "fix", "meaning", "impact", "fingerprint")}))
     comps = [c for p in res["projects"] for c in p.components]
