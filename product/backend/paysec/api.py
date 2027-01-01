@@ -29,7 +29,7 @@ from .engine import ALL_CHECKS, to_sarif
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.5.2"
+VERSION = "1.5.3"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 
@@ -218,6 +218,9 @@ def oidc_callback(request: Request, code: str, state: str, db=Depends(get_db)):
     if not secrets.compare_digest(state, request.cookies.get("paysec_oidc_state", "")):
         raise HTTPException(400, "Sign-in state mismatch")
     info = auth.oidc_exchange(code)
+    given, info["roles"] = info["roles"], auth.keep_duties_apart(info["roles"])
+    if given != info["roles"]:
+        D.audit(db, info["username"].lower(), "sso_admin_role_ignored", f"The directory gives {given}. An Admin can't also have a review role.")
     u = db.query(D.User).filter_by(sso_subject=info["sub"]).first()
     if not u:
         u = D.User(username=info["username"].lower(), name=info["name"], email=info["email"], roles=info["roles"], sso_subject=info["sub"])
