@@ -25,9 +25,19 @@ const useLoad = (fn, deps = []) => {
 };
 
 /* ------------------------------ Dashboard ------------------------------ */
-export function Dashboard({ go }) {
-  const [d] = useLoad(() => api("/dashboard"));
+export function Dashboard({ go, param }) {
+  const appId = /^app=\d+$/.test(param || "") ? param.slice(4) : "";
+  const [d, setD] = useState(null);
+  useEffect(() => {  // fresh when opened, when you come back to the page, and every half minute
+    let on = true;
+    const load = () => { if (!document.hidden) api("/dashboard" + (appId ? "?application_id=" + appId : "")).then((x) => on && setD(x)).catch(() => {}); };
+    load();
+    const t = setInterval(load, 30000);
+    window.addEventListener("focus", load);
+    return () => { on = false; clearInterval(t); window.removeEventListener("focus", load); };
+  }, [appId]);
   if (!d) return <Loading />;
+  const inScan = appId && d.latest_scans[0] ? `scan_id=${d.latest_scans[0].id}&` : "";
   const lic = d.licence;
   const sevData = SEVS.map((s) => ({ name: s, value: d.severity[s] })).filter((x) => x.value);
   const total = sevData.reduce((a, b) => a + b.value, 0);
@@ -37,16 +47,22 @@ export function Dashboard({ go }) {
     { step: "TISO approves", n: st.retest_passed }, { step: "ITAO", n: st.tiso_approved }, { step: "CISO audit", n: st.itao_signed }, { step: "Closed", n: st.closed },
     { step: "Risk accepted", n: st.ra_raised + st.ra_accepted + st.risk_accepted }, { step: "FP review", n: st.fp_proposed + st.fp_tiso_approved }, { step: "Dismissed", n: st.dismissed },
   ];
+  const pick = <div className="row" style={{ marginBottom: 14 }}><label htmlFor="dash-app" style={{ margin: 0 }}>Show</label>
+    <select id="dash-app" style={{ width: 260 }} value={appId} onChange={(e) => go("dashboard", e.target.value ? "app=" + e.target.value : "")}><option value="">All applications, added together</option>{d.choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+    <span className="muted small">Newest scan of {appId ? "this application" : "each application"}. Updated {new Date(d.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.</span></div>;
+  if (!d.latest_scans.length && appId)
+    return <>{pick}<div className="card">This application has not been scanned yet. <button className="btn sm gold" onClick={() => go("scan", appId)}>Scan it</button></div></>;
   if (!d.latest_scans.length)
     return (<div className="card" style={{ textAlign: "center", padding: 40 }}>
       <h2>No scans yet</h2><p className="muted">Start with the built-in SamplePay app to see the whole flow in about a minute.</p>
       <button className="btn gold" onClick={() => go("scan")}>Run your first scan</button></div>);
   return (<>
     {lic.state !== "active" && <div className={"banner" + (lic.state === "expired" ? " red" : "")}>{lic.message}</div>}
+    {pick}
     <div className="grid g4" style={{ marginBottom: 14 }} data-tour="kpis">
-      <div className="card kpi crit"><b>{d.severity.critical}</b><span>Critical open or in progress</span></div>
-      <div className="card kpi high"><b>{d.severity.high}</b><span>High</span></div>
-      <div className="card kpi"><b>{d.open}</b><span>Open in sign-off workflow</span></div>
+      <div className="card kpi crit"><b>{d.severity.critical}</b><span>Critical, open</span></div>
+      <div className="card kpi high"><b>{d.severity.high}</b><span>High, open</span></div>
+      <div className="card kpi"><b>{d.open}</b><span>All open{d.not_seen > 0 && `, of which ${d.not_seen} not seen in the newest scan. Re-test and sign them off`}</span></div>
       <div className="card kpi ok"><b>{d.closed}</b><span>Fixed, re-tested and signed off</span></div>
     </div>
     <div className="card slabar" style={{ marginBottom: 14 }} data-tour="sla">
@@ -57,22 +73,22 @@ export function Dashboard({ go }) {
       <div className="slabox"><b>{d.sla.risk_accepted}</b> risk accepted</div>
     </div>
     <div className="grid g3" style={{ marginBottom: 14 }}>
-      <div className="card"><h3>Confirmed findings by severity</h3><div className="sub">{d.raised} raised · {d.dismissed} dismissed as false positives</div>
+      <div className="card"><h3>Open findings by severity</h3><div className="sub">{d.raised} raised · {d.closed} fixed and signed off · {d.dismissed} dismissed as false positives</div>
         <ResponsiveContainer width="100%" height={210}><PieChart>
           <Pie data={sevData} dataKey="value" nameKey="name" innerRadius={55} outerRadius={85} paddingAngle={2}
-            onClick={(x) => go("findings", "severity=" + x.name)} cursor="pointer">
+            onClick={(x) => go("findings", inScan + "severity=" + x.name)} cursor="pointer">
             {sevData.map((x) => <Cell key={x.name} fill={SEV_COL[x.name]} />)}
           </Pie><Tooltip /><Legend />
           <text x="50%" y="45%" textAnchor="middle" dominantBaseline="middle" style={{ fontSize: 26, fontWeight: 800, fill: "#1b2a41" }}>{total}</text>
         </PieChart></ResponsiveContainer></div>
-      <div className="card" style={{ gridColumn: "span 2" }} data-tour="areas"><h3>Where the risk is</h3><div className="sub">Findings by area, stacked by severity</div>
+      <div className="card" style={{ gridColumn: "span 2" }} data-tour="areas"><h3>Where the risk is</h3><div className="sub">Open findings by area, stacked by severity</div>
         <ResponsiveContainer width="100%" height={210}><BarChart data={d.areas} layout="vertical" margin={{ left: 20 }}>
           <XAxis type="number" allowDecimals={false} /><YAxis type="category" dataKey="area" width={90} /><Tooltip /><Legend />
-          {SEVS.map((s) => <Bar key={s} dataKey={s} stackId="a" fill={SEV_COL[s]} onClick={(x) => go("findings", "area=" + x.area)} cursor="pointer" />)}
+          {SEVS.map((s) => <Bar key={s} dataKey={s} stackId="a" fill={SEV_COL[s]} onClick={(x) => go("findings", inScan + "area=" + x.area)} cursor="pointer" />)}
         </BarChart></ResponsiveContainer></div>
     </div>
     <div className="grid g2" style={{ marginBottom: 14 }}>
-      <div className="card" data-tour="projects"><h3>Projects ranked by risk</h3><div className="sub">Risk = 10 × critical + 5 × high + 2 × medium + 1 × low</div>
+      <div className="card" data-tour="projects"><h3>Projects ranked by risk</h3><div className="sub">Open findings only. Risk = 10 × critical + 5 × high + 2 × medium + 1 × low</div>
         <table><thead><tr><th>Project</th><th>Risk</th><th>Crit</th><th>High</th><th>Med</th><th>Low</th></tr></thead><tbody>
           {d.projects.map((p) => (<tr key={p.project}><td><b>{p.project}</b></td><td>{p.risk}</td><td>{p.critical}</td><td>{p.high}</td><td>{p.medium}</td><td>{p.low}</td></tr>))}
         </tbody></table></div>
@@ -87,8 +103,8 @@ export function Dashboard({ go }) {
         <CartesianGrid stroke="#eef2f8" /><XAxis dataKey="name" /><YAxis allowDecimals={false} /><Tooltip /><Legend />
         {SEVS.map((s) => <Line key={s} type="monotone" dataKey={s} stroke={SEV_COL[s]} strokeWidth={2} />)}
       </LineChart></ResponsiveContainer></div>}
-    <div className="card"><h3>Latest scans</h3><table><thead><tr><th>Scan</th><th>Application</th><th>Target</th><th>Authorised by</th><th>Finished</th><th></th></tr></thead><tbody>
-      {d.latest_scans.map((s) => (<tr key={s.id}><td>#{s.id}</td><td>{s.application}</td><td className="mono">{s.target}</td><td>{s.authorised_by} · {s.authorisation_ref}</td><td>{fmt(s.finished_at)}</td>
+    <div className="card"><h3>Latest scans</h3><table><thead><tr><th>Scan</th><th>Application</th><th>Open</th><th>Target</th><th>Authorised by</th><th>Finished</th><th></th></tr></thead><tbody>
+      {d.latest_scans.map((s) => (<tr key={s.id}><td>#{s.id}</td><td><a href={"#dashboard/app=" + s.application_id}>{s.application}</a></td><td style={{ whiteSpace: "nowrap" }}>{SEVS.reduce((a, v) => a + s.open[v], 0) ? SEVS.filter((v) => s.open[v]).map((v) => `${s.open[v]} ${v}`).join(", ") : <span className="ok">None</span>}</td><td className="mono">{s.target}</td><td>{s.authorised_by} · {s.authorisation_ref}</td><td>{fmt(s.finished_at)}</td>
         <td><button className="btn sm ghost" onClick={() => go("findings", "scan_id=" + s.id)}>Findings</button></td></tr>))}
     </tbody></table></div>
   </>);
@@ -230,10 +246,13 @@ export function NewScan({ me, go, param, say }) {
         <div className="progress"><div /></div><p className="muted">{scan.progress || "Starting…"}</p></>) : (<>
         {scan.summary.last_import ? <ImportResult r={scan.summary.last_import} /> : scan.summary.coverage ? <Coverage c={scan.summary.coverage} /> : <p className="ok"><b>Finished.</b> {scan.summary.projects.length} projects, {scan.summary.projects.reduce((a, p) => a + p.files, 0)} files in {scan.summary.seconds}s.
           {scan.summary.suppressed?.length > 0 && ` ${scan.summary.suppressed.length} known false positives suppressed (code unchanged).`}</p>}
+        {scan.summary.carried && (scan.summary.carried.kept + scan.summary.carried.not_seen + scan.summary.carried.back) > 0 && <p className="small" data-testid="carried">{[
+          scan.summary.carried.kept && `${scan.summary.carried.kept} kept their progress from before`, scan.summary.carried.not_seen && `${scan.summary.carried.not_seen} were not seen this time, so re-test them`,
+          scan.summary.carried.back && `${scan.summary.carried.back} were closed but are back`].filter(Boolean).join(" · ")}.</p>}
         <EngineLine engines={scan.summary.engines} />
         <div className="grid g4" style={{ margin: "12px 0" }}>{SEVS.map((s) => <div key={s} className="card kpi" style={{ borderTop: `3px solid ${SEV_COL[s]}` }}><b>{c[s]}</b><span>{s}</span></div>)}</div>
         <div className="row"><button className="btn gold" onClick={() => go("findings", "scan_id=" + scan.id)}>Review findings</button>
-          <button className="btn ghost" onClick={() => go("dashboard")}>Dashboard</button><button className="btn ghost" onClick={() => { setScan(null); reloadApps(); }}>New scan</button></div></>)}
+          <button className="btn ghost" onClick={() => go("dashboard", "app=" + scan.application_id)}>Dashboard</button><button className="btn ghost" onClick={() => { setScan(null); reloadApps(); }}>New scan</button></div></>)}
     </div>);
   }
   const ok = (appId || kind !== "network") && auth.authorised_by.length > 2 && auth.authorisation_ref.length > 1 && auth.confirm_authorised && checks.length &&
@@ -309,7 +328,7 @@ export function Findings({ me, param, say, refreshQueue }) {
     </div>
     <div className="card" style={{ padding: 0 }}><table><thead><tr><th>Severity</th><th>Finding</th><th>Project · location</th><th>Area</th><th>Status</th><th>Deadline</th></tr></thead><tbody>
       {!rows ? <tr><td colSpan="6" className="muted">Loading…</td></tr> : shown.map((r) => (
-        <tr key={r.id} className="click" onClick={() => setOpen(r.id)}><td><Sev s={r.severity} /></td><td><b>{r.title}</b></td>
+        <tr key={r.id} className="click" onClick={() => setOpen(r.id)}><td><Sev s={r.severity} /></td><td><b>{r.title}</b>{r.extra?.not_seen && <div className="muted small">Not seen on {r.extra.not_seen}. Re-test it</div>}{r.extra?.came_back_from && <div className="muted small">Back again. Closed before as #{r.extra.came_back_from}</div>}</td>
           <td><div>{r.project}</div><div className="mono muted">{r.file}{r.line ? ":" + r.line : ""}</div></td><td>{r.area}</td><td><Status f={r} /></td><td><Due c={r.clock} /></td></tr>))}
       {rows && !shown.length && <tr><td colSpan="6" className="muted">No findings match.</td></tr>}
     </tbody></table></div>
@@ -438,7 +457,7 @@ function FindingDrawer({ id, me, onClose, onChange, say }) {
       <div className="row"><Sev s={f.severity} /><span className="pill">{f.area}</span>{f.cwe && <span className="pill">{f.cwe}</span>}<span className="muted small">#{f.id} · {f.rule_id}</span><div style={{ flex: 1 }} /><button className="btn ghost sm" onClick={onClose}>Close</button></div>
       <h2>{f.title}</h2>
       <div className="mono muted">{f.project} / {f.file}{f.line ? ":" + f.line : ""}</div>
-      <div className="row small" style={{ marginTop: 6 }} data-tour="drawer-found"><span className="muted">Found by</span><EngineTag e={f.extra?.engine || "paysec"} dataflow={f.extra?.dataflow} />{f.extra?.not_seen && <span className="pill">Not seen in the import on {f.extra.not_seen}. Re-test it</span>}{f.extra?.came_back_from && <span className="pill">Back again. Closed before as #{f.extra.came_back_from}</span>}
+      <div className="row small" style={{ marginTop: 6 }} data-tour="drawer-found"><span className="muted">Found by</span><EngineTag e={f.extra?.engine || "paysec"} dataflow={f.extra?.dataflow} />{f.extra?.continued_as && <span className="pill">Kept as it was in scan #{f.scan_id}. Work continues on <a href={`#findings/id=${f.extra.continued_as}`}>#{f.extra.continued_as}</a></span>}{f.extra?.not_seen && <span className="pill">Not seen on {f.extra.not_seen}. Re-test it</span>}{f.extra?.came_back_from && <span className="pill">Back again. Closed before as #{f.extra.came_back_from}</span>}
         {(f.extra?.confirmed_by || []).map((e) => <span key={e} className="row small"><span className="muted">· confirmed by</span><EngineTag e={e} /></span>)}</div>
       <div className="code" style={{ marginTop: 10 }}>{f.snippet}</div>
       <div className="explain" data-tour="drawer-explain">{f.meaning && <div><b>What it means</b>{f.meaning}</div>}<div><b>Real impact if it goes wrong</b>{f.impact || "—"}</div></div>

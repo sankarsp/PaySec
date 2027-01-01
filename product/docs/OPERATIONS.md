@@ -78,6 +78,21 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.5.4 to 1.5.5
+
+No database change. **Scanning an application again no longer starts the sign-off over.** A finding someone has worked on keeps its number, status, deadline, comments and ticket:
+
+- **Still there:** it carries on where it was.
+- **Not seen this time:** it is marked "Re-test it". PaySec never closes it by itself, and says so only if that check ran.
+- **Closed, but back:** it gets a new finding that points to the closed one.
+- **Approved false positives** on a website stay dismissed, as they already did for code.
+
+Each earlier scan keeps its own copy, so old reports don't change. The first scan after this upgrade also picks up work left under earlier scans. **My queue** no longer lists new findings from scans that were replaced.
+
+**Dashboard:** the totals, areas and projects count open findings only, so they go down when something is fixed and signed off. Choose one application, or all of them added together. It refreshes by itself.
+
+**Times:** with the built-in SQLite database, screens showed UTC as if it were local time. They now show your own time, and reports say UTC.
+
 ## Upgrading from 1.5.3 to 1.5.4
 
 No database change. A scan is now filed under, and its report titled with, the name of what was scanned: the repository, website, folder or zip file. The application is added automatically the first time and re-used after that. You can still choose another application. Scans already done keep their name.

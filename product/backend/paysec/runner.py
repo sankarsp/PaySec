@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 
 from . import db as D
-from . import engine, integrations, sample
+from . import carry, engine, integrations, sample
 from .scanners import sca, web
 from .scanners.base import Finding as RawFinding
 
@@ -84,6 +84,12 @@ def _suppressions(db, app_id):
     return {s.fingerprint: s.code_hash for s in db.query(D.Suppression).filter_by(application_id=app_id, active=True)}
 
 
+def _same_source(a: D.Scan, b: D.Scan) -> bool:
+    """The same repository, folder or site as last time. Zip files get new names with each version, so they count as the same."""
+    tidy = lambda t: t.strip().rstrip("/").removesuffix(".git").lower()
+    return a.kind == b.kind and (a.kind in ("upload", "sample") or tidy(a.target) == tidy(b.target))
+
+
 def _ingest(db, scan: D.Scan, projects: list[dict], suppressed: list[dict], seconds: float, more: dict | None = None):
     supp_meta = {s.fingerprint: s.reason for s in db.query(D.Suppression).filter_by(application_id=scan.application_id, active=True)}
     comps_all = []
@@ -91,17 +97,21 @@ def _ingest(db, scan: D.Scan, projects: list[dict], suppressed: list[dict], seco
     for p in projects:
         order.append(p["name"])
         comps_all += p.get("components", [])
-        for f in p["findings"]:
-            db.add(D.Finding(scan_id=scan.id, application_id=scan.application_id, **{k: f[k] for k in (
-                "project", "rule_id", "area", "severity", "title", "file", "line", "snippet", "fix", "meaning", "impact",
-                "cwe", "fingerprint", "code_hash", "extra")}))
+    engines = engine.summarise_engines([type("P", (), {"engines": p.get("engines", {})}) for p in projects])
+    before = db.query(D.Scan).filter(D.Scan.application_id == scan.application_id, D.Scan.id != scan.id, D.Scan.status == "done", D.Scan.kind.in_(carry.group(scan.kind))).order_by(D.Scan.id.desc()).first()
+    found = [f for p in projects for f in p["findings"]]
+    new, carried = carry.carry_over(db, scan, found, bool(before) and _same_source(before, scan), engines)
+    for f in new:
+        db.add(D.Finding(scan_id=scan.id, application_id=scan.application_id, **{k: f[k] for k in (
+            "project", "rule_id", "area", "severity", "title", "file", "line", "snippet", "fix", "meaning", "impact",
+            "cwe", "fingerprint", "code_hash", "extra")}))
     counts = {s: 0 for s in ("critical", "high", "medium", "low")}
     for p in projects:
         for f in p["findings"]:
             counts[f["severity"]] += 1
     scan.summary = {"counts": counts, "projects": [{"name": p["name"], "types": p["types"], "files": p["files_scanned"]} for p in projects],
                     "project_order": order, "seconds": seconds,
-                    "engines": engine.summarise_engines([type("P", (), {"engines": p.get("engines", {})}) for p in projects]),
+                    "engines": engines, "carried": carried,
                     "suppressed": [{"title": f["title"], "project": f["project"], "file": f["file"], "line": f["line"],
                                     "reason": supp_meta.get(f["fingerprint"], "Approved false positive")} for f in suppressed]}
     if more:  # saved together with "done", so a finished scan is always complete
@@ -130,8 +140,11 @@ def run_scan(scan_id: int):
             if missed:  # never show a site we could not read as a finished scan with almost no findings
                 hint = " If the site has no encryption, enter it with http:// instead." if scan.target.startswith("https://") else ""
                 raise web.NotReached(f"The site could not be read, so the checks were not completed. {missed.snippet}.{hint}")
+            one = type("P", (), {"findings": fs})
+            hidden = [f.to_dict() for f in engine.apply_suppressions([one], _suppressions(db, scan.application_id))]
+            fs = one.findings
             projects = [{"name": scan.target, "types": ["Live URL"], "files_scanned": 0, "components": [], "findings": [f.to_dict() for f in fs]}]
-            _ingest(db, scan, projects, [], 0, {"coverage": web.coverage(scan.target, fs)})
+            _ingest(db, scan, projects, hidden, 0, {"coverage": web.coverage(scan.target, fs)})
             return
         path = scan.target
         if scan.kind == "upload":

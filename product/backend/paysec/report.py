@@ -91,7 +91,7 @@ The counts above are confirmed findings only.{% if suppressed %} {{ suppressed|l
 
 <h2>7. Sign-off record and segregation of duties</h2>
 <table><thead><tr><th>When (UTC)</th><th>Finding</th><th>Step</th><th>Role</th><th>Person</th><th>Note</th></tr></thead><tbody>
-{% for e in events %}<tr><td>{{ e.at.strftime('%d %b %H:%M') }}</td><td>#{{ e.finding_id }} {{ e.title[:60] }}</td><td>{{ action_label(e.action) }}</td><td>{{ roles.get(e.role, e.role) }}</td><td>{{ e.user_name }}</td><td>{{ e.comment }}</td></tr>{% else %}<tr><td colspan="6">No sign-off steps yet.</td></tr>{% endfor %}
+{% for e in events %}<tr><td>{{ e.at.strftime('%d %b %H:%M UTC') }}</td><td>#{{ e.finding_id }} {{ e.title[:60] }}</td><td>{{ action_label(e.action) }}</td><td>{{ roles.get(e.role, e.role) }}</td><td>{{ e.user_name }}</td><td>{{ e.comment }}</td></tr>{% else %}<tr><td colspan="6">No sign-off steps yet.</td></tr>{% endfor %}
 </tbody></table>
 <p class="muted">The platform blocks one person from signing in two different roles on the same finding. {{ sod_ok }}</p>
 
