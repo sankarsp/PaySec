@@ -23,7 +23,7 @@ When two engines flag the same issue it appears once, marked *confirmed by* the 
 | Containers, infra & cloud | Dockerfile, docker-compose, Kubernetes, Terraform: root containers, privileged mode, unpinned images, public S3, unencrypted storage, open firewalls, wildcard IAM, old TLS policies. |
 | GitHub | `pull_request_target` misuse, script injection, secrets printed to logs, unpinned actions, write-all permissions. |
 | Mobile | Android manifest and network config, iOS ATS, insecure storage, WebView bridges. |
-| Live HTTPS / API | TLS 1.0/1.1 accepted, certificate trust and expiry, HSTS/CSP/clickjacking headers, cookie flags, CORS. One page only: it does not follow links, fill in forms or look for SQL injection. |
+| Live HTTPS / API | TLS 1.0/1.1 accepted, certificate trust and expiry, HSTS/CSP/clickjacking headers, cookie flags, CORS, old script libraries, password forms and error pages. One page only: it does not follow links, fill in forms or look for SQL injection. |
 
 Plus a hands-free **guided tour** for demos (it drives the real app), the risk-based triage, the role-based **sign-off workflow** (Security tester → TISO confirms → Dev → Security tester re-test → TISO → ITAO → CISO final audit for Critical and High; working-day fix deadlines; time-limited risk acceptance; false positives with TISO approval and ISO endorsement for Criticals; segregation of duties; suppression on re-scan), the dashboard, the assessment report and board summary (print to PDF), SARIF, CSV, the **drive scanner** CLI and the **GitHub pull-request check**.
 

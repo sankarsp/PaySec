@@ -1,7 +1,7 @@
 """Live HTTPS and API checks against a URL the client is authorised to test.
 
-Non-intrusive only: one TLS handshake per protocol version, and a GET / OPTIONS request.
-No payloads, fuzzing or login attempts.
+Non-intrusive only: one TLS handshake per protocol version, and a few ordinary GET / OPTIONS requests for one page.
+It reads what that page sends to every visitor. No payloads, fuzzing or login attempts.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import socket
 import ssl
 from datetime import datetime, timezone
 from functools import lru_cache
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -106,13 +107,96 @@ class NotReached(Exception):
 
 NOT_REACHED = {"WEB-009", "WEB-010"}
 # What the live check covers, in plain words. Shown with every result, so "0 findings" is never read as "the site is safe".
-CHECKED = ["Encryption and certificate", "Security headers", "Cookies", "Access from other websites (CORS)", "Software versions shown to visitors"]
+CHECKED = ["Encryption and certificate", "Security headers", "Cookies", "Access from other websites (CORS)", "Software versions shown to visitors", "Scripts and password forms on this page"]
 NOT_CHECKED = ["Other pages and links", "Forms and search boxes", "Sign-in and anything behind it", "SQL injection and cross-site scripting", "One customer opening another's data"]
 
 
 def coverage(url: str, findings=()) -> dict:
     done = CHECKED[:1] if any(f.rule_id == "WEB-003" for f in findings) else CHECKED  # stops at a bad certificate
     return {"page": url, "checked": done, "not_checked": [c for c in CHECKED if c not in done] + NOT_CHECKED}
+
+
+LIBRARIES = r"jquery|bootstrap|angular|vue|lodash|moment|handlebars|underscore|dompurify|axios"
+_IN_PATH = re.compile(rf"(?:^|/)({LIBRARIES})(?:\.js)?[-@/](\d+\.\d+\.\d+)", re.I)          # jquery-1.8.3.js, jquery@3.5.1, jquery/3.5.1/jquery.min.js
+_IN_QUERY = re.compile(rf"(?:^|/)({LIBRARIES})(?:\.slim)?(?:\.bundle)?(?:\.min)?\.js\?(?:.*&)?ver?=(\d+\.\d+\.\d+)", re.I)  # jquery.min.js?ver=3.7.1
+_ERROR_PAGE = re.compile(r"Traceback \(most recent call last\)|\bat [\w.$]+\([\w$]+\.java:\d+\)|You have an error in your SQL syntax|\bORA-\d{5}\b|Fatal error</b>:|Microsoft OLE DB Provider|System\.\w+Exception:")
+
+
+class _Page(HTMLParser):
+    """The scripts, and the forms that hold a password box."""
+    def __init__(self, url):
+        super().__init__()
+        self.url, self.scripts, self.forms, self._form = url, [], [], None
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: v or "" for k, v in attrs}
+        if tag == "script" and a.get("src"):
+            self.scripts.append(urljoin(self.url, a["src"]))
+        elif tag == "form":
+            self._form = {"method": a.get("method", "").strip().lower(), "action": urljoin(self.url, a.get("action", ""))}
+        elif tag == "input" and a.get("type", "").lower() == "password" and self._form and self._form not in self.forms:
+            self.forms.append(self._form)
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self._form = None
+
+
+def _page(r, url: str) -> list[Finding]:
+    """What the page itself gives away. Nothing extra is requested."""
+    text, out = r.text[:3_000_000], []
+    if r.status_code >= 500 and (m := _ERROR_PAGE.search(text)):
+        out.append(_f("WEB-015", "medium", "Error details shown to visitors", url, f"HTTP {r.status_code}: {m.group(0)[:120]}", "Show a plain error page, and keep the details in the server log.",
+                      "The error page shows how the application is built.", "Attackers learn file names, database type and where to push next."))
+    if "html" not in r.headers.get("content-type", ""):
+        return out
+    page = str(r.extensions["paysec_url"])
+    p = _Page(page)
+    p.feed(text)
+    https = page.startswith("https:")
+    plain = list(dict.fromkeys(s for s in p.scripts if s.startswith("http:"))) if https else []
+    if plain:
+        out.append(_f("WEB-012", "medium", "Page asks for a script over plain HTTP", url, "; ".join(plain[:3])[:300], "Load every script over https, or host it yourself.",
+                      "The script travels unencrypted. Current browsers block it, and older ones run it.", "On an older browser, someone on the same network can change the script and read what the customer types."))
+    for form in p.forms:
+        if https and form["action"].startswith("http:"):
+            out.append(_f("WEB-013", "high", "Password form is sent over plain HTTP", url, f"form action: {form['action']}"[:300], "Send the form to an https address.",
+                          "The password leaves the encrypted page.", "Anyone on the same network can read the password."))
+        if form["method"] == "get":
+            out.append(_f("WEB-014", "medium", "Password form puts the password in the web address", url, f"form method: get, action: {form['action']}"[:300], 'Use method="post" for the form.',
+                          "With this method, the browser adds what was typed to the address.", "Passwords end up in server logs, browser history and links sent to other sites."))
+    from . import sca  # the same offline list as for packages in code
+    known, seen = sca.advisories()["packages"].get("npm", {}), set()
+    for src in p.scripts:
+        m = _IN_PATH.search(src) or _IN_QUERY.search(src)
+        if not m or (lib := (m.group(1).lower(), m.group(2))) in seen:
+            continue
+        seen.add(lib)
+        hits = [(a, fixed) for a in known.get(lib[0], []) for bad, fixed in [sca._hit(a[3], sca._ver(lib[1]))] if bad]
+        if hits:
+            newest = max((fixed for _, fixed in hits if fixed), key=sca._ver, default="")
+            out.append(_f(f"WEB-LIB-{lib[0]}", "medium", f"Old {lib[0]} {lib[1]} on the page, with {len(hits)} known weakness{'' if len(hits) == 1 else 'es'}", url,
+                          f"{src[:200]} · {', '.join(a[0] or a[1] for a, _ in hits[:5])}", f"Update to {newest} or newer." if newest else "Replace this library. No fixed version is published.",
+                          "The version is read from the address of the script. Whether it can be used depends on how the page uses it.", "Attackers can use published weaknesses, often to run their own script in a customer's browser."))
+    return out
+
+
+def _cors(url: str, page: str) -> list[Finding]:
+    """Ask as another website would: once before sending data (OPTIONS) and once for the page itself. Sites often get only one of them wrong."""
+    other, seen = "https://evil.example", []
+    for method, extra in (("OPTIONS", {"Access-Control-Request-Method": "POST"}), ("GET", {})):
+        h = _request(method, page if method == "GET" else url, headers={"Origin": other, **extra}).headers
+        allow = h.get("access-control-allow-origin", "").strip()
+        if allow in ("*", other):
+            signed_in = allow == other and h.get("access-control-allow-credentials", "").strip().lower() == "true"  # browsers never send a sign-in to "*"
+            seen.append(("high" if signed_in else "low" if method == "GET" and allow == "*" else "medium", method, allow, signed_in))
+    if not seen:
+        return []
+    sev, method, allow, signed_in = min(seen, key=lambda x: ["high", "medium", "low"].index(x[0]))
+    return [_f("WEB-008", sev, "Any other website can read this one as the signed-in customer" if signed_in else "API allows cross-origin calls from any site", url,
+               f"{method}: Access-Control-Allow-Origin: {allow}" + (", with credentials" if signed_in else ""), "Allow only your own front-end addresses.",
+               "The site accepts requests from every other website" + (" and sends the customer's sign-in with them." if signed_in else ". That is fine only for public information."),
+               "A harmful website can read a signed-in customer's data." if signed_in else "Data that is not meant to be public can be read from another website.")]
 
 
 def scan_url(url: str) -> list[Finding]:
@@ -174,12 +258,8 @@ def scan_url(url: str) -> list[Finding]:
         if "x-powered-by" in h:
             out.append(_f("WEB-006", "low", "Technology disclosed in X-Powered-By", url, f"X-Powered-By: {h['x-powered-by']}", "Remove the X-Powered-By header.", impact="Attackers learn which technology to aim at."))
         out += _cookies(r.headers.get_list("set-cookie"), url)
-        o = _request("OPTIONS", url, headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
-        acao = o.headers.get("access-control-allow-origin", "")
-        if acao in ("*", "https://evil.example"):
-            out.append(_f("WEB-008", "high" if o.headers.get("access-control-allow-credentials") == "true" else "medium",
-                          "API allows cross-origin calls from any site", url, f"Access-Control-Allow-Origin: {acao}",
-                          "Allow only the bank's own front-end origins.", "Any website can call this API.", "Customer data read cross-site."))
+        out += _page(r, url)
+        out += _cors(url, str(r.extensions["paysec_url"]))
     except netguard.Blocked as e:
         out.append(_f("WEB-011", "low", "Redirect to an internal or restricted address, not followed", url, str(e)[:200],
                       "Check why this site sends visitors there. The checks after the redirect were not run."))

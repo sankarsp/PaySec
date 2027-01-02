@@ -78,6 +78,15 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.8.0 to 1.9.0
+
+No database change. **Live URL checks find more, so scan your websites again.**
+
+- **Access from other websites (CORS):** PaySec asked only with a pre-check request. Many sites answer that one correctly and make the mistake on the page itself, so it was missed. Both are now asked. If a harmful site could read a signed-in customer's data, it is High.
+- **New, read from the one page that is opened anyway:** old script libraries with published weaknesses (such as an old jQuery), scripts asked for over plain HTTP, password forms that put the password in the address or send it unencrypted, and error pages that show technical details.
+
+It is still one page, with three ordinary requests (more if the site redirects). It does not attack, sign in, follow links or fill in forms. Use **Web & API tests** and **Add a finding** for what a Security tester finds by hand.
+
 ## Upgrading from 1.7.0 to 1.8.0
 
 No database change. The assessment report and the CTO report have a **Risk overview**: a map of the open findings by likelihood and business impact. Each box shows how many there are and, in the assessment report, their numbers, which are now also in the findings tables.

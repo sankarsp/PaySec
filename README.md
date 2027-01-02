@@ -2,11 +2,15 @@
 
 PaySec Review is a payments security review platform by SP Sankar. This repository holds the live website demo and sample reports published at https://paymentconsultant.top/PaySec/, and the real product in `product/` (see [product/README.md](product/README.md)).
 
-**Latest version: 1.8.0** (1 January 2027) · [Change log](#change-log) · [Upgrade steps](product/docs/OPERATIONS.md)
+**Latest version: 1.9.0** (1 January 2027) · [Change log](#change-log) · [Upgrade steps](product/docs/OPERATIONS.md)
 
 ## Change log
 
 What changed for the people who use it. The details and upgrade steps for each version are in [product/docs/OPERATIONS.md](product/docs/OPERATIONS.md).
+
+### 1.9.0 · 1 January 2027
+- **Fixed:** the live website check missed a common mistake that lets any other website read a signed-in customer's data.
+- **New:** it also reads the page for old script libraries with known weaknesses, unsafe password forms, scripts over plain HTTP, and error pages that show technical details. Scan your websites again.
 
 ### 1.8.0 · 1 January 2027
 - **New:** a risk map in the assessment report and the CTO report. It places the open findings by likelihood and business impact, and prints the rule it uses.
