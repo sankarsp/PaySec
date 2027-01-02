@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" role="img" aria-labelledby="t d" font-family="Inter,-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<title id="t">PaySec Review architecture</title><desc id="d">People use a browser to reach the PaySec web app. The web app, the sealed scanner and the database run on the client's own server. Only the web app connects to anything outside: Git and websites, company sign-in, tickets and alerts, and updates of the list of known weaknesses.</desc>
+<rect width="1200" height="700" rx="12" fill="#ffffff"/>
+<rect x="300" y="40" width="520" height="620" rx="12" fill="#f3f6fa"/>
+<text x="326" y="76" font-size="18" font-weight="700" fill="#1f3d6b">The client's own server (Docker)</text>
+<g fill="none" stroke="#4a5672" stroke-width="2.5"><path d="M220 325H316"/><path d="M430 388V458"/><path d="M690 388V458"/><path d="M794 325H850"/><path d="M850 130V520"/><path d="M850 130H878M850 260H878M850 390H878M850 520H878"/></g><g fill="#4a5672">
+<path d="M560 272V212" fill="none" stroke="#4a5672" stroke-width="2.5"/>
+<path d="M324 325l-12-7v14z"/>
+<path d="M430 466l-7-12h14z"/>
+<path d="M430 380l-7 12h14z"/>
+<path d="M690 466l-7-12h14z"/>
+<path d="M690 380l-7 12h14z"/>
+<path d="M886 130l-12-7v14z"/>
+<path d="M886 260l-12-7v14z"/>
+<path d="M886 390l-12-7v14z"/>
+<path d="M886 520l-12-7v14z"/>
+</g>
+<rect x="40" y="275" width="180" height="100" rx="10" fill="#ffffff" stroke="#9db7d8" stroke-width="2"/>
+<text x="130.0" y="305.0" text-anchor="middle" font-size="18" font-weight="700" fill="#1f3d6b" dominant-baseline="middle">People</text>
+<text x="130.0" y="329.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">In a browser</text>
+<text x="130.0" y="349.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">Each sees their part</text>
+<rect x="326" y="272" width="468" height="106" rx="10" fill="#1f3d6b" stroke="#1f3d6b" stroke-width="2"/>
+<text x="560.0" y="305.0" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff" dominant-baseline="middle">PaySec web app</text>
+<text x="560.0" y="329.0" text-anchor="middle" font-size="14.5" fill="#ffffff" dominant-baseline="middle">Screens, sign-off, deadlines and reports</text>
+<text x="560.0" y="349.0" text-anchor="middle" font-size="14.5" fill="#ffffff" dominant-baseline="middle">Hides passwords before saving. The only part that connects out</text>
+<rect x="326" y="468" width="224" height="166" rx="10" fill="#ddf1e4" stroke="#2e7d4f" stroke-width="2"/>
+<text x="438.0" y="510.0" text-anchor="middle" font-size="18" font-weight="700" fill="#1b5a37" dominant-baseline="middle">Sealed scanner</text>
+<text x="438.0" y="534.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">No network at all</text>
+<text x="438.0" y="554.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">Reads code, never runs it</text>
+<text x="438.0" y="574.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">PaySec rules, Semgrep</text>
+<text x="438.0" y="594.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">Trivy, Gitleaks</text>
+<rect x="570" y="468" width="224" height="166" rx="10" fill="#ffffff" stroke="#9db7d8" stroke-width="2"/>
+<text x="682.0" y="510.0" text-anchor="middle" font-size="18" font-weight="700" fill="#1f3d6b" dominant-baseline="middle">Database</text>
+<text x="682.0" y="534.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">PostgreSQL</text>
+<text x="682.0" y="554.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">Findings, sign-offs</text>
+<text x="682.0" y="574.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">and audit log</text>
+<text x="682.0" y="594.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">Backed up every night</text>
+<rect x="326" y="112" width="468" height="90" rx="10" fill="#ffffff" stroke="#9db7d8" stroke-width="2"/>
+<text x="560.0" y="137.0" text-anchor="middle" font-size="18" font-weight="700" fill="#1f3d6b" dominant-baseline="middle">Code to check</text>
+<text x="560.0" y="161.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">From Git, a zip file, or a folder on the server</text>
+<text x="560.0" y="181.0" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">The scanner gets it read-only</text>
+<path d="M560 204l-7 12h14z" fill="#4a5672"/>
+<rect x="888" y="85" width="276" height="90" rx="10" fill="#ffffff" stroke="#9db7d8" stroke-width="2"/>
+<text x="1026.0" y="120.5" text-anchor="middle" font-size="18" font-weight="700" fill="#1f3d6b" dominant-baseline="middle">Git and live websites</text>
+<text x="1026.0" y="144.5" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">GitHub, GitLab, or one web page</text>
+<rect x="888" y="215" width="276" height="90" rx="10" fill="#ffffff" stroke="#9db7d8" stroke-width="2"/>
+<text x="1026.0" y="250.5" text-anchor="middle" font-size="18" font-weight="700" fill="#1f3d6b" dominant-baseline="middle">Company sign-in</text>
+<text x="1026.0" y="274.5" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">Microsoft, Okta, Google</text>
+<rect x="888" y="345" width="276" height="90" rx="10" fill="#ffffff" stroke="#9db7d8" stroke-width="2"/>
+<text x="1026.0" y="380.5" text-anchor="middle" font-size="18" font-weight="700" fill="#1f3d6b" dominant-baseline="middle">Tickets and alerts</text>
+<text x="1026.0" y="404.5" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">Jira, ServiceNow, Splunk, Sentinel</text>
+<rect x="888" y="475" width="276" height="90" rx="10" fill="#ffffff" stroke="#9db7d8" stroke-width="2"/>
+<text x="1026.0" y="510.5" text-anchor="middle" font-size="18" font-weight="700" fill="#1f3d6b" dominant-baseline="middle">Known-weakness updates</text>
+<text x="1026.0" y="534.5" text-anchor="middle" font-size="14.5" fill="#1b2a47" dominant-baseline="middle">Downloaded. No code is sent</text>
+<text x="1026" y="600" text-anchor="middle" font-size="14.5" fill="#4a5672">Outside the server: each one is optional</text></svg>
