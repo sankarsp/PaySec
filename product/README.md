@@ -2,6 +2,8 @@
 
 The working product behind https://paymentconsultant.top/PaySec/. It runs on the customer's own servers. Code and findings never leave their network.
 
+See how the parts fit together: [architecture](../README.md#architecture).
+
 ## What it does
 
 PaySec runs proven open-source engines alongside its own payments-specific rules, then puts every result through the same sign-off workflow and reports:

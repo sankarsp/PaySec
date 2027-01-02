@@ -2,7 +2,63 @@
 
 PaySec Review is a payments security review platform by SP Sankar. This repository holds the live website demo and sample reports published at https://paymentconsultant.top/PaySec/, and the real product in `product/` (see [product/README.md](product/README.md)).
 
-**Latest version: 1.9.0** (1 January 2027) · [Change log](#change-log) · [Upgrade steps](product/docs/OPERATIONS.md)
+**Latest version: 1.9.0** (1 January 2027) · [Architecture](#architecture) · [Change log](#change-log) · [Upgrade steps](product/docs/OPERATIONS.md)
+
+## Architecture
+
+PaySec Review runs on the client's own server. Their code and the results stay there.
+
+![PaySec Review architecture: people reach the web app in a browser. The web app, a sealed scanner with no network, and the database run on the client's own server. Only the web app connects to services outside, and each of those is optional.](product/docs/images/architecture.svg)
+
+### The parts
+
+| Part | What it does | Network |
+|---|---|---|
+| **Web app** | The screens, sign-off, deadlines and reports. Starts scans, checks live web pages, and decides who may see or sign what. Python (FastAPI) with React screens. | The client's network, and outside only where a connection is turned on |
+| **Sealed scanner** | Reads the code and looks for problems. It never runs the code it reads, and can't change it. | **None** |
+| **Database** | Findings, sign-offs, people and the audit log. PostgreSQL, or Amazon RDS on AWS. | Internal only |
+| **Backup** | Saves a copy of the bundled database every night and keeps 30 days. | Internal only |
+
+### The engines inside the scanner
+
+| Engine | What it looks for |
+|---|---|
+| **PaySec rules** | Payment mistakes, such as card numbers in logs or encryption keys in code, plus checks on code, cloud, mobile and GitHub settings |
+| **Semgrep** | Unsafe paths through the code, such as typed text that reaches the database. It uses PaySec's own rules. |
+| **Trivy** | Old packages with known weaknesses, and unsafe container or cloud set-up |
+| **Gitleaks** | Passwords, keys and tokens left in the code |
+
+If two engines find the same problem, it appears once and says which engines confirmed it.
+
+### What happens in a scan
+
+1. A Security tester picks what to scan and records who authorised it.
+2. The web app gets the code from Git, a zip file or a folder on the server, and leaves a job for the scanner in a shared folder.
+3. The scanner reads the code and writes its results back. It has no network, so even a harmful file could not send anything out.
+4. Passwords, keys and card numbers are hidden, and the findings are saved.
+5. People confirm, fix, re-test and sign off. Every step goes into the audit log.
+
+A check of a live website runs in the web app instead, because it needs the network. It looks at one page and does not attack it.
+
+### What can leave the server
+
+No findings leave the server unless the client connects a tool below, and the code itself is never sent to any of them.
+
+| Connection | What is sent |
+|---|---|
+| Git, live websites | A request for the code or the page |
+| Company sign-in (Microsoft, Okta, Google) | The sign-in request. PaySec never sees the company password. |
+| Jira, ServiceNow | When someone creates a ticket: the finding's title, location, meaning and fix. Not the code. |
+| Splunk, Microsoft Sentinel | A short event for each finished scan, each finding added by hand and each sign-off step: counts, names and status |
+| Known-weakness updates | Nothing about the client. A public list is downloaded. This is on by default and can be turned off. |
+| OSV.dev lookup (off by default) | The names and versions of open-source packages |
+
+### Other set-ups
+
+- **Laptop demo:** everything runs as one program with a small built-in database, without the separate sealed scanner. Use it to try PaySec, not for a client's code.
+- **AWS:** set-up files are included for EC2 with RDS, and for EKS. They have not been tried on a live AWS account yet.
+
+More detail: [security design](product/docs/SECURITY-DESIGN.md), [installation](product/docs/INSTALL.md), [AWS](product/docs/AWS.md).
 
 ## Change log
 
