@@ -33,7 +33,7 @@ from .scanners.base import hide
 from .scanners import external, rules, sca
 from .scanners.base import Finding as RawFinding
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 DEMO = os.environ.get("PAYSEC_DEMO") == "1"
 
 

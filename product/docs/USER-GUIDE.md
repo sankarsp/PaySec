@@ -46,7 +46,7 @@ The fix clock starts when the TISO confirms the issue and stops when the re-test
 - **See the web and API tests:** open **Web & API tests**. It puts 31 attack types into groups: with a problem, checked with no problem found, and not tested yet. Each line says what was checked. The scans cover up to 19 of them, depending on the language of the code. For the rest, a Security tester tries the attack, presses **Add a result** and picks *No problem* (with what you tried), *Problem found* (opens the finding form) or *Does not apply* (with the reason). The results go into the assessment report. The topic names follow the public list at https://portswigger.net/web-security/all-topics, which also has free lessons. PaySec Review is not connected with PortSwigger.
 - **See what is covered:** **New scan** → **All 19 review areas**.
 - **Raise a ticket:** open a finding → Create Jira issue / ServiceNow ticket (if your admin has connected them).
-- **Reports:** Reports → Assessment report (Print / Save PDF), Board summary, SBOM, SARIF, CSV.
+- **Reports:** Reports → CTO report, Assessment report (both with a risk map by likelihood and impact; Print / Save PDF), Board summary, SBOM, SARIF, CSV.
 
 ## Glossary
 

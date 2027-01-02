@@ -78,6 +78,15 @@ Refused by default. To allow a network, set `PAYSEC_LIVE_ALLOW` on the server, f
 | `PAYSEC_IP_DAYS` | `90` | Days to keep addresses. The log entry stays. `0` never records them. Addresses can be personal data, so check your own policy. |
 | `PAYSEC_PROXY_HOPS` | `0` | How many load balancers or proxies are in front of PaySec. With `0`, the log shows the address that connected. Behind one load balancer, set `1`, and make sure people can't reach PaySec around it. |
 
+## Upgrading from 1.7.0 to 1.8.0
+
+No database change. The assessment report and the CTO report have a **Risk overview**: a map of the open findings by likelihood and business impact. Each box shows how many there are and, in the assessment report, their numbers, which are now also in the findings tables.
+
+- **Impact** is the severity.
+- **Likelihood** follows a fixed rule that is printed under the map. It uses the internet question on the **Applications** page, where the problem was found, and the kind of problem. Answer the questions for each application, or that step is left out and the report says so.
+
+It is an estimate to help decide what comes first. Severity, deadlines and sign-off do not change.
+
 ## Upgrading from 1.6.1 to 1.7.0
 
 No database change. One new package (`PyJWT`) is installed with the update.
