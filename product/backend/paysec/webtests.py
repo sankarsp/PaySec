@@ -17,7 +17,7 @@ TOPICS = [
     ("path-traversal", "Path traversal", SERVER, "Ask for files outside the allowed folder, through statement or document downloads.", ["SG-py.path-traversal", "SG-js.path-traversal", "SG-php.path-traversal", "SG-rb.path-traversal", "SG-java.path-traversal"]),
     ("command-injection", "Command injection", SERVER, "Make the server run operating-system commands through an input.", ["SG-py.command-injection", "SG-js.command-injection", "SG-java.command-injection", "SG-php.command-injection", "SG-rb.command-injection", "SAST-PY-001", "SAST-JS-002"]),
     ("business-logic", "Business logic", SERVER, "Break the payment rules: negative amounts, changed currency, skipped approval, repeated refund.", ["SG-py.amount-from-client", "SG-js.amount-from-client"]),
-    ("information-disclosure", "Information disclosure", SERVER, "Look for error details, versions, debug pages and data the user should not see.", ["SAST-PY-006", "SAST-ANY-002", "WEB-005", "WEB-006"]),
+    ("information-disclosure", "Information disclosure", SERVER, "Look for error details, versions, debug pages and data the user should not see.", ["SAST-PY-006", "SAST-ANY-002", "WEB-005", "WEB-006", "WEB-015"]),
     ("access-control", "Access control", SERVER, "Open another customer's payment or an admin function by changing an id or address.", []),
     ("file-upload", "File upload", SERVER, "Upload scripts, oversized files or false file types in place of a document.", []),
     ("race-conditions", "Race conditions", SERVER, "Send the same payment, refund or limit change many times at once.", []),
