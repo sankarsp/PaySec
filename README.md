@@ -81,7 +81,11 @@ What changed for the people who use it. The details and upgrade steps for each v
 ### 1.1.0 · 31 December 2026
 - **New:** final audit by the CISO for Critical and High, fix deadlines, and time-limited risk acceptance.
 
-### Website demo, before these versions
+### Website demo
+
+**1 January 2027**
+- **New:** "See the real product" on the demo page, with the Dashboard, a finding, Web & API tests and the CTO report. They are copies of real screens from the practice application.
+- **Removed:** the unused code for a demo video and a product sheet that were never uploaded.
 
 **20 December 2026**
 - Fixed the risk matrix overlapping "Detailed findings" (screen and PDF); report layout now works on phones and tablets.
@@ -100,7 +104,7 @@ site/PaySec/                  The website pages
   security.html               Security and trust page
   trial.html                  30-day trial request page
   assets/                     Scripts and styles of the demo and the sample report (compiled)
-  product/                    Sample report from the drive scanner, and its styles
+  product/                    Copies of real product screens (screens.html), the drive scanner sample report, and its styles
 product/                      The real product
   backend/                    Server, scanners and tests (Python)
   frontend/                   Screens (React)
@@ -122,6 +126,4 @@ One person can't sign two steps of the same finding.
 
 ## Deploying
 
-Upload the contents of `site/PaySec/` to `public_html/PaySec/` on the hosting account (cPanel File Manager or FTP). When a script or stylesheet changes, save it under a new version name (for example `main-r43.js`) and update the reference in the HTML, so browsers don't keep showing a cached copy.
-
-Missing: the demo page links to `media/paysec-review-demo.mp4` and `media/PaySec-Review-product-sheet.pdf`, but the `media/` folder on the server is empty, so those links are broken until the files are uploaded.
+Upload the contents of `site/PaySec/` to `public_html/PaySec/` on the hosting account (cPanel File Manager or FTP). When a script or stylesheet changes, save it under a new version name (for example `main-r44.js`) and update the reference in the HTML, so browsers don't keep showing a cached copy.
