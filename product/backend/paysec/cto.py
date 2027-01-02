@@ -6,7 +6,7 @@ from datetime import date, datetime, timezone
 
 from markupsafe import Markup
 
-from . import areas, sla, webtests
+from . import areas, riskmap, sla, webtests
 from .report import CSS, SEVS, W, _heatcol, env
 from .workflow import CISO_SEVERITIES, OPEN_STATUSES, STATUS_LABEL
 
@@ -64,7 +64,9 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name=
 <table><thead><tr><th>Team</th><th>Findings waiting</th><th>Critical and high</th><th>Late</th><th>What they do</th></tr></thead><tbody>{% for t in teams %}<tr><td><b>{{ t.name }}</b></td><td>{{ t.n }}</td><td>{{ t.top }}</td><td>{% if t.late %}<span class="late">{{ t.late }}</span>{% else %}0{% endif %}</td><td>{{ t.does }}</td></tr>{% else %}<tr><td colspan="5">Nobody. Nothing is waiting.</td></tr>{% endfor %}</tbody></table>{% if accepted %}<p class="muted">{{ accepted|length }} accepted risk{{ "" if accepted|length == 1 else "s" }} {{ "waits" if accepted|length == 1 else "wait" }} on nobody until the end date, so the table leaves {{ "it" if accepted|length == 1 else "them" }} out.</p>{% endif %}
 
 <h2 id="s5">5. Where the risk is</h2>
-{% if heat %}<div class="heat"><div class="hd"></div>{% for s in sevs %}<div class="hd">{{ s|capitalize }}</div>{% endfor %}{% for a, row in heat %}<div class="hd" style="text-align:left">{{ a }}</div>{% for s in sevs %}{% set n = row[s] %}<div style="background:{{ heatcol(s, n) }};color:#1b2a47;font-weight:700">{{ n or '' }}</div>{% endfor %}{% endfor %}</div><p class="muted">Open findings by area and severity.</p>{% else %}<p>Nothing is open.</p>{% endif %}
+""" + riskmap.HTML + """
+{% if heat %}<h3>By area and severity</h3>{% endif %}
+{% if heat %}<div class="heat"><div class="hd"></div>{% for s in sevs %}<div class="hd">{{ s|capitalize }}</div>{% endfor %}{% for a, row in heat %}<div class="hd" style="text-align:left">{{ a }}</div>{% for s in sevs %}{% set n = row[s] %}<div style="background:{{ heatcol(s, n) }};color:{{ '#fff' if n and s == 'critical' else '#1b2a47' }};font-weight:700">{{ n or '' }}</div>{% endfor %}{% endfor %}</div>{% endif %}
 
 <h2 id="s6" class="page">6. Critical and high problems in detail</h2>
 {% for g in serious %}<div class="prob"><h3><span class="sev {{ g.sev }}">{{ g.sev }}</span> {{ g.title }} <span class="muted">· {{ g.fs|length }} finding{{ '' if g.fs|length == 1 else 's' }}{% if g.cwe %} · {{ g.cwe }}{% endif %}</span></h3>
@@ -205,5 +207,5 @@ def render(rows: list[dict], scope: str) -> str:
         first_clears=sum(len(g["fs"]) for g in first), raised=len(every), judged=len(judged), on_time=sum(judged), dismissed=sum(f.status == "dismissed" for f in every),
         unreviewed=len(new), gone=sum(bool((f.extra or {}).get("not_seen")) for f in live), late=late, fix=sla.FIX, names=names, nice=_nice, waits=WAITS_ON, accepted=accepted,
         signers=lambda f: ", ".join(dict.fromkeys(e.user_name for e in f.events if e.action in ("ra_raise", "ra_accept", "ra_endorse"))), teams=teams,
-        heat=sorted(heat.items(), key=lambda x: -sum(W[s] * n for s, n in x[1].items())), heatcol=_heatcol, serious=serious, lesser=lesser, shown=SHOWN, many=len(rows) > 1,
+        heat=sorted(heat.items(), key=lambda x: -sum(W[s] * n for s, n in x[1].items())), heatcol=_heatcol, riskmap=riskmap.build([(f, r["app"]) for r in rows for f in r["findings"] if f.status in OPEN_STATUSES], ids=False), serious=serious, lesser=lesser, shown=SHOWN, many=len(rows) > 1,
         status=lambda s: "Not reviewed yet" if s == "new" else STATUS_LABEL.get(s, s), deadline=deadline, tested=tested)

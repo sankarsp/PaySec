@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from jinja2 import Environment
 from markupsafe import Markup
 
-from . import sla, webtests
+from . import riskmap, sla, webtests
 from .workflow import ACTION_LABEL, OPEN_STATUSES, ROLES, STATUS_LABEL
 
 SEVS = ["critical", "high", "medium", "low"]
@@ -34,8 +34,8 @@ th{background:#f3f5f9;font-weight:600}.mono{font-family:ui-monospace,Menlo,Conso
 .noprint{position:sticky;top:0;background:#1f3d6b;padding:10px;text-align:center}.noprint button{background:#fff;color:#1f3d6b;border:0;padding:8px 16px;border-radius:6px;font-weight:700;cursor:pointer}
 footer{margin-top:40px;font-size:11px;color:#6b7a90;border-top:1px solid #e3e8ef;padding-top:10px}
 @media print{body{background:#fff}main{padding:0}.noprint{display:none}h2{break-after:avoid}tr{break-inside:avoid}.page{break-before:page}}
-@media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}.heat{grid-template-columns:90px repeat(4,1fr)}table{font-size:11.5px}}
-"""
+@media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}.heat{grid-template-columns:90px repeat(4,1fr)}table{font-size:11.5px}table:not(.rm){display:block;overflow-x:auto}}
+""" + riskmap.CSS
 
 REPORT = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{ app.name }} — security assessment — PaySec Review</title><style>{{ css }}</style></head><body>
@@ -56,7 +56,9 @@ The counts above are the open ones.{% if suppressed %} {{ suppressed|length }} k
 <p>Sign-off progress: <b>{{ closed }}</b> closed, <b>{{ in_progress }}</b> in progress, <b>{{ new }}</b> awaiting first review.{% if overdue %} <b>{{ overdue }}</b> past the deadline.{% endif %}</p>
 <p class="muted">Fix deadlines in working days, from TISO confirmation to a passed re-test: Critical {{ sla_fix.critical }}, High {{ sla_fix.high }}, Medium {{ sla_fix.medium }}, Low {{ sla_fix.low }}. Critical and High findings close only after the CISO's final audit; Medium and Low close with the ITAO.</p>
 
-<h3>Risk heat map (area × severity)</h3>
+<h3>Risk overview</h3>
+""" + riskmap.HTML + """
+<h3>Open findings by area and severity</h3>
 <div class="heat"><div class="hd"></div>{% for s in sevs %}<div class="hd">{{ s|capitalize }}</div>{% endfor %}
 {% for a, row in heat %}<div class="hd" style="text-align:left">{{ a }}</div>{% for s in sevs %}{% set n = row[s] %}<div style="background:{{ heatcol(s, n) }};color:{{ '#fff' if n and s in ('critical','high') else '#1b2a47' }}">{{ n or '' }}</div>{% endfor %}{% endfor %}</div>
 
@@ -71,12 +73,12 @@ The counts above are the open ones.{% if suppressed %} {{ suppressed|length }} k
 {% for p in projects %}{% set top = p.findings|selectattr('severity','in',['critical','high'])|list %}{% if top %}
 <h3>{{ p.name }} <span class="muted">— risk {{ p.risk }}</span></h3>
 <table><thead><tr><th>Severity</th><th>Area</th><th>Finding</th><th>Location</th><th>How to fix</th><th>Status</th><th>Deadline</th></tr></thead><tbody>
-{% for f in top %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.area }}</td><td><b>{{ f.title }}</b>{% if f.impact %}<br><span class="muted">Real impact: {{ f.impact }}</span>{% endif %}</td><td class="mono">{{ f.file }}{{ ':%s' % f.line if f.line else '' }}</td><td>{{ f.fix }}</td><td>{{ status_label(f.status) }}</td><td>{{ deadline(f) }}</td></tr>{% endfor %}
+{% for f in top %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.area }}</td><td><b>{{ f.title }}</b> <span class="muted">#{{ f.id }}</span>{% if f.impact %}<br><span class="muted">Real impact: {{ f.impact }}</span>{% endif %}</td><td class="mono">{{ f.file }}{{ ':%s' % f.line if f.line else '' }}</td><td>{{ f.fix }}</td><td>{{ status_label(f.status) }}</td><td>{{ deadline(f) }}</td></tr>{% endfor %}
 </tbody></table>{% endif %}{% endfor %}
 
 <h2 class="page">4. Medium and low findings</h2>
 <table><thead><tr><th>Severity</th><th>Project</th><th>Area</th><th>Finding</th><th>Location</th><th>Status</th><th>Deadline</th></tr></thead><tbody>
-{% for f in rest %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.project }}</td><td>{{ f.area }}</td><td>{{ f.title }}</td><td class="mono">{{ f.file }}{{ ':%s' % f.line if f.line else '' }}</td><td>{{ status_label(f.status) }}</td><td>{{ deadline(f) }}</td></tr>{% else %}<tr><td colspan="7">None.</td></tr>{% endfor %}
+{% for f in rest %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.project }}</td><td>{{ f.area }}</td><td>{{ f.title }} <span class="muted">#{{ f.id }}</span></td><td class="mono">{{ f.file }}{{ ':%s' % f.line if f.line else '' }}</td><td>{{ status_label(f.status) }}</td><td>{{ deadline(f) }}</td></tr>{% else %}<tr><td colspan="7">None.</td></tr>{% endfor %}
 </tbody></table>
 {% if closed_list %}<h3>Fixed and signed off</h3><table><thead><tr><th>Severity</th><th>Project</th><th>Finding</th><th>Location</th><th>Deadline</th></tr></thead><tbody>
 {% for f in closed_list %}<tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.project }}</td><td>{{ f.title }}</td><td class="mono">{{ f.file }}{{ ':%s' % f.line if f.line else '' }}</td><td>{{ deadline(f) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
@@ -192,7 +194,7 @@ def render_report(app, scan, findings, suppressed, events, web_tests=None) -> st
             people[(e.finding_id, e.user_id)].add(e.role)
     breaches = sum(1 for v in people.values() if len(v) > 1)
     ctx["sod_ok"] = "No breaches recorded." if not breaches else f"{breaches} breaches recorded — investigate."
-    return env.from_string(REPORT).render(**ctx, web_tests=web_tests or [], web_total=len(web_tests or []), web_n=webtests.tally(web_tests or []), heatcol=_heatcol, who=who, roles=ROLES,
+    return env.from_string(REPORT).render(**ctx, web_tests=web_tests or [], web_total=len(web_tests or []), web_n=webtests.tally(web_tests or []), heatcol=_heatcol, riskmap=riskmap.build([(f, app) for f in findings if f.status in OPEN_STATUSES]), who=who, roles=ROLES,
                                           status_label=lambda s: STATUS_LABEL.get(s, s), action_label=lambda a: ACTION_LABEL.get(a, a))
 
 
